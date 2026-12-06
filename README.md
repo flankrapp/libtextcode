@@ -15,3 +15,4 @@ MIT OR Apache-2.0, at your option (`LICENSE-MIT`, `LICENSE-APACHE`).
 
 | Document | Date | Status | Decision |
 | --- | --- | --- | --- |
+| [The QR reader as libtextcode, sans-IO, with a straightener for codes drawn in a terminal](docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md) | 2026-12-05 | Draft | Move libmobile's QR reader here over raw luma, and add a straightener for terminal-drawn codes; awaiting approval. |
