@@ -11,6 +11,7 @@ use std::fmt;
 
 use crate::frame::{self, Frame};
 use crate::luma::Luma;
+use crate::straighten;
 
 /// One code a decoder saw. Corners are in pixels of the frame the decoder
 /// was given: the code's top-left, top-right, bottom-right and bottom-left.
@@ -254,6 +255,11 @@ pub enum Pass {
     Inverted,
     /// The frame (or its inverse) box-filtered 2 × 2.
     Halved,
+    /// The straightener, with the grid from the code's timing patterns.
+    Timing,
+    /// The straightener, with the grid from the calibration border drawn
+    /// around the code.
+    Border,
 }
 
 /// A code that was read.
@@ -320,6 +326,9 @@ pub struct ScanOptions {
     /// A code found but not read, with modules at least this big (pixels),
     /// gets one retry on the frame halved. Default 8.0.
     pub retry_halved_px: f32,
+    /// When no other pass reads a code, look for one drawn with half
+    /// blocks in a terminal and straighten it. Default `true`.
+    pub straighten: bool,
 }
 
 impl Default for ScanOptions {
@@ -328,6 +337,7 @@ impl Default for ScanOptions {
             gap_repair: GapRepair::Standard,
             invert: true,
             retry_halved_px: 8.0,
+            straighten: true,
         }
     }
 }
@@ -370,7 +380,12 @@ impl Scanner {
     ///    is never inverted;
     /// 4. when a code is found with modules of at least `retry_halved_px`
     ///    but nothing is read, the frame it was found in (inverted or not)
-    ///    box-filtered 2 × 2, once.
+    ///    box-filtered 2 × 2, once;
+    /// 5. when nothing is read and `straighten` is on, the straightener on
+    ///    the frame as it is, for a code drawn with half blocks in a
+    ///    terminal: from the calibration border drawn around it when
+    ///    there is one ([`Pass::Border`]), else from the code's timing
+    ///    patterns ([`Pass::Timing`]).
     ///
     /// Corners and measures are always in `frame`'s pixels.
     pub fn scan(&mut self, frame: Luma<'_>) -> Scan {
@@ -401,6 +416,21 @@ impl Scanner {
                     pass = Pass::Halved;
                 }
             }
+        }
+        if !decoded(&found)
+            && self.options.straighten
+            && let Some(code) = straighten::straighten(&frame)
+        {
+            found = vec![Detection::Decoded {
+                bytes: code.bytes,
+                corners: code.corners,
+                version: code.version,
+                modules: code.modules,
+            }];
+            pass = match code.grid {
+                straighten::Grid::Border => Pass::Border,
+                straighten::Grid::Timing => Pass::Timing,
+            };
         }
         let largest = |want_decoded: bool| {
             found

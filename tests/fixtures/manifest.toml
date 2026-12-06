@@ -1,0 +1,167 @@
+# libtextcode's test images: what each one holds and where it came from.
+#
+# Plan docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md, decision 8 and
+# its 2026-12-05 21:53 EST amendment. Every image is cropped to the code and
+# its border (or its quiet zone) with a margin of two modules, 8-bit
+# greyscale, scaled to 4 pixels per module, and re-encoded from its pixels
+# alone. The originals stay outside the repository, under the gitignored
+# out/, with the same file names.
+#
+# Each [[image]] has:
+#   file     the image, relative to this folder;
+#   kind     "screenshot", "photo" or "synthetic";
+#   border   whether the code has the calibration border (decision 6);
+#   modules  modules per side of the code (53 is version 9);
+#   payload  the exact text the code holds;
+#   source   where it came from.
+#
+# The payloads are test text. The borderless images are synthetic: the
+# real borderless screenshots encode a private address, so they stay
+# local, outside the repository (see the test `real_borderless_screenshots`
+# in tests/fixtures.rs).
+#
+# The screenshots are of the S23's QR scanner, pointed at a QR code that
+# `flankr pair` drew with half blocks in Terminal.app over Screen Sharing on
+# 2026-12-05, between 20:49 and 21:07 EST. The scanner's corner brackets
+# are masked. Each image keeps everything inside the code's bright area
+# (its border, or its white quiet zone) and a quarter of a module beyond
+# it. The rest of the two-module margin is filled with one flat grey, the
+# median of what it replaces (the terminal's dark background), because it
+# held terminal text in every screenshot.
+
+#
+# The synthetic images stand for the borderless screenshots. Each is drawn
+# by `terminal_shot` in tests/fixtures.rs (written by the ignored test
+# `make_synthetic_terminal_fixtures`) as Terminal.app draws `flankr pair`'s
+# code: half blocks, two modules per text row, the top band about 0.42 of
+# the row and the rest, line spacing included, in the cell's background;
+# then seen by a camera, with a slight perspective and turn, blur and
+# noise, at 4 pixels per module.
+
+[[image]]
+file = "screenshots/border1.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border1.png"
+
+[[image]]
+file = "screenshots/border2.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border2.png"
+
+[[image]]
+file = "screenshots/border3.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border3.png"
+
+[[image]]
+file = "screenshots/border4.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border4.png"
+
+[[image]]
+file = "screenshots/border5.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border5.png"
+
+[[image]]
+file = "screenshots/border6.png"
+kind = "screenshot"
+border = true
+modules = 53
+payload = "flankr scanner test: half-height with calibration border, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+source = "S23 scanner screenshot, 2026-12-05, calibration border; original out/prototype/20261205_01_straightener/screenshots/border6.png"
+
+[[image]]
+file = "synthetic/terminal1.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testWKqxSG9xpjdqvo1CmycreRPPTeB9Ey3TvnJPjFHcnxNqsUvZtHHJLsv1akxuowfdLYRBjiwY6nWPckoaL2CPh7HBiVNWyNG7gmUQmWpZz3fGzcVvr6rfAx6Q5EKA"
+source = "synthetic terminal shot 1 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal2.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#test1xssJAehxZLiezjibpibtoePmHwXwsHbADntSj1947kq2jhJ1kXNMK5DFHchTVnpmAsivuSktA9DLq2xQhLhDQAdskGQ8ppJ98F96MNbDRUhaHNRSDnE69QRpv8c"
+source = "synthetic terminal shot 2 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal3.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testhpYqZK3csx6DJWyNvuVzdseUjGsqMmuPxaaRdZqeiaybgKRjvNGR9EDpVzPbkyUKvnH3js7v4NXLbZHhBzX2NNeUNM5VeVuVZ5hLABXaGjU5YADT4X7E3fTqNtHQ"
+source = "synthetic terminal shot 3 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal4.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testoTU9hyi9dvGKRUZ6ufQxDFPPdSHBkTyWcfoo4XNtZdvHQCnJ4s8FmZWq22vgZfp8eyRuzxnukugxGDpYYyg2M7eUK4NGuna6V9oTLV4eXemoitfTKEAJQ326FvbN"
+source = "synthetic terminal shot 4 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal5.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testKQWCXDJyKc9u25avEuStMRRVsojVo2DEZnzB7ZpJB5wbcHx1Xc3xuMyLHkXgnzd39vmtcw4fEfc7HuBXXz8vM53NeCPHe2myMH5UeVfvDzFRRT55aKEvMfb2pZRQ"
+source = "synthetic terminal shot 5 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal6.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testgt6LvecfPcYZA2h8peevFc8ZweSSr1BFffm8qveF7MRBtnRc2L6NwyCEaY6nRQSTt6Ez4QKNtHSfwoXYCT6KiePopaSBgWMAibiG1es2LuNUu9pk57Kd7EQ97BEY"
+source = "synthetic terminal shot 6 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal7.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testibPhKDnzw4rdgHyJQpg9fqgPPaCtn4WMZ5iNB4fLGoNdo4BpvJUdkyyRXFpaBs6cDyCPpe3WwLcWUiQ3mmNqmsa6cbMJPBXarsfBxhbAVAX8EgRNC9fMK7uAVSdg"
+source = "synthetic terminal shot 7 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal8.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#test2BJeNmnan4JmKBam9kcY59U9ieZkFKQUAxSbWeTJ3SLQBqNFdf5cwXdEUSMdAfZMBw3kFzk915ngjqmbcRsrC6qibYyZJowuFSmFahzwpbt3XkwWPEc4ax3jsHcW"
+source = "synthetic terminal shot 8 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal9.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testy9kDnwhasGJSq6DApkaCok8PySwET5gXPbWCMKHGXt9TVXsNoG3ZbVWQAkY8gLKGv6fTmJKvd1VUDVdNxDMimKuisbydCjFXvkq8PDwrM8QrTPxmxiZ9Ahtk2jkU"
+source = "synthetic terminal shot 9 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "synthetic/terminal10.png"
+kind = "synthetic"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#testDTxyF96aKxxRFoMyjPC7NCNmnLTEytG3Y5hjq19f95bQM96UnnoA9vT64nKfCdWKZBDwzVAS4ATGR8kWMbRA3N3acT5SY5sHXdGwB6m3SKqKTkyZX86GktarVCuK"
+source = "synthetic terminal shot 10 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"

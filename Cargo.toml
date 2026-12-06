@@ -17,3 +17,5 @@ rqrr = { version = "0.11", default-features = false }
 [dev-dependencies]
 # QR codes rendered for the tests only.
 qrcode = { version = "0.14", default-features = false }
+# Reading the test images in tests/fixtures/ only; the library takes raw luma.
+image = { version = "0.25", default-features = false, features = ["png"] }

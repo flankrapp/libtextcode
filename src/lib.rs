@@ -10,6 +10,7 @@
 mod frame;
 mod luma;
 mod scan;
+mod straighten;
 
 pub use luma::{FrameError, Luma, MAX_SIDE};
 pub use scan::{

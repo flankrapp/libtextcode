@@ -1,0 +1,604 @@
+//! The straightener (plan 20261205_01, decision 5): reads a QR code drawn
+//! with half blocks in a terminal and photographed off a screen, where the
+//! two halves of each text row come out at uneven heights and the finder
+//! patterns are deformed.
+//!
+//! 1. **Locate** the code's bright area (its white quiet zone) and its
+//!    corners ([`locate`]).
+//! 2. **The grid**, for each of the four quarter turns the code may lie at
+//!    and each version that fits: from the calibration border
+//!    ([`border`], decision 6) when there is one, else from QR's own
+//!    timing patterns ([`timing`]).
+//! 3. **Refit** the homography from the measured dashes and ticks, and
+//!    read them again through it.
+//! 4. **Sample** each module at the centre of its band, threshold, and hand
+//!    the bits to rqrr's decoder, without its finder detection.
+
+mod border;
+mod geometry;
+mod locate;
+mod timing;
+
+use crate::luma::Luma;
+
+/// A code the straightener read.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Straightened {
+    pub bytes: Vec<u8>,
+    /// QR version 1..=40.
+    pub version: u8,
+    /// Modules per side.
+    pub modules: u32,
+    /// Top-left, top-right, bottom-right and bottom-left of the code's
+    /// modules, in frame pixels.
+    pub corners: [(f32, f32); 4],
+    /// Where the grid came from.
+    pub grid: Grid,
+}
+
+/// The source of a straightened code's grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Grid {
+    /// The calibration border.
+    Border,
+    /// QR's timing patterns.
+    Timing,
+}
+
+/// `quad` turned by `turn` quarter turns: the corner the code's top-left
+/// lies at comes first.
+fn turned(quad: &[(f32, f32); 4], turn: usize) -> [(f32, f32); 4] {
+    [0, 1, 2, 3].map(|i| quad[(i + turn) % 4])
+}
+
+/// Decodes sampled modules, accepting only a code whose version is the one
+/// its size says.
+fn decode(grey: &[u8], n: usize, per_band: bool) -> Option<(Vec<u8>, u8)> {
+    let bits = timing::binarise(grey, n, per_band);
+    let grid = rqrr::SimpleGrid::from_func(n, |x, y| bits[y * n + x]);
+    let mut bytes = Vec::new();
+    let meta = rqrr::Grid::new(grid).decode_to(&mut bytes).ok()?;
+    (meta.version.0 == (n - 17) / 4).then_some((bytes, meta.version.0 as u8))
+}
+
+/// Reads a terminal-drawn code: from its calibration border at any
+/// quarter turn and version, and failing that from its timing patterns.
+pub(crate) fn straighten(frame: &Luma<'_>) -> Option<Straightened> {
+    let quad = locate::locate(frame)?;
+    let turns = || (0..4).map(|turn| turned(&quad, turn));
+    turns()
+        .find_map(|q| border::candidates(&q).find_map(|n| read_border(frame, &q, n)))
+        .or_else(|| {
+            turns().find_map(|q| timing::candidates(&q).find_map(|n| read_timing(frame, &q, n)))
+        })
+}
+
+/// Decodes the first of `grids` (homography and the modules sampled
+/// through it) that reads, trying one threshold and then one per band.
+fn first_decoded(
+    grids: impl Iterator<Item = (geometry::Homography, Vec<u8>)>,
+    n: usize,
+    grid: Grid,
+    corners: impl Fn(&geometry::Homography) -> [(f32, f32); 4],
+) -> Option<Straightened> {
+    for (h, grey) in grids {
+        for per_band in [false, true] {
+            if let Some((bytes, version)) = decode(&grey, n, per_band) {
+                return Some(Straightened {
+                    bytes,
+                    version,
+                    modules: n as u32,
+                    corners: corners(&h),
+                    grid,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Reads the code as side `n` inside a border on `q`: the border must pass
+/// the checks, and the modules must then decode as that version.
+fn read_border(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
+    let h = border::coarse(q, n)?;
+    let b = border::measure(frame, &h, n)?;
+    // The refitted grid first, then the coarse one it came from.
+    let refitted =
+        border::refit(q, &h, &b).and_then(|h2| border::measure(frame, &h2, n).map(|b2| (h2, b2)));
+    let grids = refitted.into_iter().chain([(h, b)]).map(|(h, b)| {
+        let grey = border::sample_modules(frame, &h, &b);
+        (h, grey)
+    });
+    first_decoded(grids, n, Grid::Border, |h| border::code_corners(h, n))
+}
+
+/// Reads the code as side `n` on `q`: the timing patterns must pass the
+/// checks, and the modules must then decode as that version.
+fn read_timing(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
+    let h = timing::coarse(q, n)?;
+    let t = timing::measure(frame, &h, n)?;
+    // The refitted grid first, then the coarse one it came from.
+    let refitted =
+        timing::refit(q, &h, &t).and_then(|h2| timing::measure(frame, &h2, n).map(|t2| (h2, t2)));
+    let grids = refitted.into_iter().chain([(h, t)]).map(|(h, t)| {
+        let grey = timing::sample_modules(frame, &h, &t);
+        (h, grey)
+    });
+    first_decoded(grids, n, Grid::Timing, |h| timing::code_corners(h, n))
+}
+
+/// Every quarter turn and side that reads, not only the first: the version
+/// check's test.
+#[cfg(test)]
+fn every_reading(frame: &Luma<'_>) -> Vec<(usize, Straightened)> {
+    let Some(quad) = locate::locate(frame) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for turn in 0..4 {
+        let q = turned(&quad, turn);
+        for n in border::candidates(&q) {
+            out.extend(read_border(frame, &q, n).map(|s| (turn, s)));
+        }
+        for n in timing::candidates(&q) {
+            out.extend(read_timing(frame, &q, n).map(|s| (turn, s)));
+        }
+    }
+    out
+}
+
+/// Every quarter turn and side whose timing patterns pass the checks, for
+/// the tests of the version check.
+#[cfg(test)]
+fn timing_matches(frame: &Luma<'_>) -> Vec<(usize, usize)> {
+    let Some(quad) = locate::locate(frame) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for turn in 0..4 {
+        let q = turned(&quad, turn);
+        for n in timing::candidates(&q) {
+            if let Some(h) = timing::coarse(&q, n)
+                && timing::measure(frame, &h, n).is_some()
+            {
+                out.push((turn, n));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A frame `w × h` of terminal background (`bg`) with `payload` drawn
+    /// as a terminal draws it with half blocks: a 4-module white quiet
+    /// zone, `module` pixels per module across, text rows `2 × module`
+    /// tall, each row's top band `top` of its height. Its top-left at
+    /// `at`. Returns the frame and the code's modules per side.
+    pub(crate) fn terminal_code(
+        payload: &str,
+        module: usize,
+        top: f32,
+        (w, h): (usize, usize),
+        at: (usize, usize),
+        bg: u8,
+    ) -> (Vec<u8>, usize) {
+        let code = qrcode::QrCode::new(payload.as_bytes()).unwrap();
+        let n = code.width();
+        let colors = code.to_colors();
+        let s = n + 8;
+        let rows = s.div_ceil(2);
+        let pitch = 2 * module;
+        let mut data = vec![bg; w * h];
+        for y in 0..rows * pitch {
+            let row = y / pitch;
+            let band = ((y % pitch) as f32 >= top * pitch as f32) as usize;
+            let my = 2 * row + band;
+            for x in 0..s * module {
+                let mx = x / module;
+                let dark = my >= 4
+                    && my < 4 + n
+                    && (4..4 + n).contains(&mx)
+                    && colors[(my - 4) * n + (mx - 4)] == qrcode::Color::Dark;
+                // The last half row of an odd side is the terminal's own.
+                let inside = my < s;
+                let (fx, fy) = (at.0 + x, at.1 + y);
+                if fx < w && fy < h && inside {
+                    data[fy * w + fx] = if dark { 15 } else { 235 };
+                }
+            }
+        }
+        (data, n)
+    }
+
+    #[test]
+    fn reads_synthetic_terminal_codes_of_several_versions() {
+        let payloads = [
+            "hi",
+            "flankr://host.example:443/pair#abc",
+            "flankr://pair.example.invalid:443/pair#flankr1fv5qJixMbtxzPRpG2WhuL4WYiMwhhAoSznsZvnkLSEEwB5mJ9RkiPa1X2ohFCeJ",
+            &"x".repeat(300),
+        ];
+        for payload in payloads {
+            for (module, top) in [(3, 0.42), (4, 0.5), (5, 0.38)] {
+                let (w, h) = (640, 640);
+                let (data, n) = terminal_code(payload, module, top, (w, h), (31, 17), 25);
+                let frame = Luma::new(w, h, w, &data).unwrap();
+                let got = straighten(&frame)
+                    .unwrap_or_else(|| panic!("{} chars, {module} px, top {top}", payload.len()));
+                assert_eq!(got.bytes, payload.as_bytes());
+                assert_eq!(got.modules as usize, n);
+                assert_eq!(timing_matches(&frame), [(0, n)], "{} chars", payload.len());
+                let readings = every_reading(&frame);
+                assert_eq!(readings.len(), 1);
+                assert_eq!((readings[0].0, readings[0].1.modules as usize), (0, n));
+            }
+        }
+    }
+
+    /// A frame `w × h` of terminal background (`bg`) with `payload` drawn
+    /// inside the calibration border of decision 6: a 2-module white quiet
+    /// zone, a ruler of `▀` on each side and a tick row above and below,
+    /// `module` pixels per cell across, text rows `2 × module` tall, each
+    /// row's top band `top` of its height. Its top-left at `at`. Returns the
+    /// frame and the code's modules per side.
+    pub(crate) fn bordered_code(
+        payload: &str,
+        module: usize,
+        top: f32,
+        (w, h): (usize, usize),
+        at: (usize, usize),
+        bg: u8,
+    ) -> (Vec<u8>, usize) {
+        let code = qrcode::QrCode::new(payload.as_bytes()).unwrap();
+        let n = code.width();
+        let colors = code.to_colors();
+        let side = n + 4;
+        let code_rows = side.div_ceil(2);
+        let (cols, rows) = (side + 2, code_rows + 2);
+        let pitch = 2 * module;
+        let mut data = vec![bg; w * h];
+        for y in 0..rows * pitch {
+            let row = y / pitch;
+            let band = ((y % pitch) as f32 >= top * pitch as f32) as usize;
+            for x in 0..cols * module {
+                let cell = x / module;
+                let dark = if row == 0 || row == rows - 1 {
+                    cell % 2 == 1 && cell <= side
+                } else if cell == 0 || cell == cols - 1 {
+                    band == 0
+                } else {
+                    let (mx, my) = (cell - 1, 2 * (row - 1) + band);
+                    (2..2 + n).contains(&mx)
+                        && (2..2 + n).contains(&my)
+                        && colors[(my - 2) * n + (mx - 2)] == qrcode::Color::Dark
+                };
+                let (fx, fy) = (at.0 + x, at.1 + y);
+                if fx < w && fy < h {
+                    data[fy * w + fx] = if dark { 15 } else { 235 };
+                }
+            }
+        }
+        (data, n)
+    }
+
+    /// `data` (`w × h`) turned a quarter turn clockwise.
+    fn quarter_turn(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+        let mut next = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                next[x * h + (h - 1 - y)] = data[y * w + x];
+            }
+        }
+        next
+    }
+
+    #[test]
+    fn reads_synthetic_bordered_codes_of_several_versions() {
+        let payloads = [
+            "hi",
+            "flankr://host.example:443/pair#abc",
+            "flankr://pair.example.invalid:443/pair#flankr1fv5qJixMbtxzPRpG2WhuL4WYiMwhhAoSznsZvnkLSEEwB5mJ9RkiPa1X2ohFCeJ",
+            &"x".repeat(300),
+        ];
+        for payload in payloads {
+            for (module, top) in [(3, 0.42), (4, 0.5), (5, 0.38)] {
+                let (w, h) = (640, 640);
+                let (data, n) = bordered_code(payload, module, top, (w, h), (31, 17), 25);
+                let frame = Luma::new(w, h, w, &data).unwrap();
+                let got = straighten(&frame)
+                    .unwrap_or_else(|| panic!("{} chars, {module} px, top {top}", payload.len()));
+                assert_eq!(got.bytes, payload.as_bytes());
+                assert_eq!((got.modules as usize, got.grid), (n, Grid::Border));
+                // The timing patterns may read a small code inside its
+                // border too, but nothing reads wrong.
+                let readings = every_reading(&frame);
+                assert!(readings.iter().any(|(_, s)| s.grid == Grid::Border));
+                for (turn, s) in readings {
+                    assert_eq!(
+                        (turn, s.modules as usize),
+                        (0, n),
+                        "{} chars",
+                        payload.len()
+                    );
+                    assert_eq!(s.bytes, payload.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reads_a_bordered_code_at_each_quarter_turn() {
+        let payload = "flankr://host.example:443/pair#quarter-turns";
+        let (w, h) = (420, 420);
+        let (mut frame, n) = bordered_code(payload, 4, 0.42, (w, h), (20, 30), 25);
+        let (mut fw, mut fh) = (w, h);
+        for turn in 0..4 {
+            let luma = Luma::new(fw, fh, fw, &frame).unwrap();
+            let got = straighten(&luma).unwrap_or_else(|| panic!("turn {turn}"));
+            assert_eq!(got.bytes, payload.as_bytes(), "turn {turn}");
+            assert_eq!((got.modules as usize, got.grid), (n, Grid::Border));
+            frame = quarter_turn(&frame, fw, fh);
+            (fw, fh) = (fh, fw);
+        }
+    }
+
+    #[test]
+    fn reads_a_code_at_each_quarter_turn() {
+        let payload = "flankr://host.example:443/pair#quarter-turns";
+        let (w, h) = (420, 420);
+        let (data, n) = terminal_code(payload, 4, 0.42, (w, h), (20, 30), 25);
+        let mut frame = data;
+        let (mut fw, mut fh) = (w, h);
+        for turn in 0..4 {
+            let luma = Luma::new(fw, fh, fw, &frame).unwrap();
+            let got = straighten(&luma).unwrap_or_else(|| panic!("turn {turn}"));
+            assert_eq!(got.bytes, payload.as_bytes(), "turn {turn}");
+            assert_eq!((got.modules as usize, got.grid), (n, Grid::Timing));
+            frame = quarter_turn(&frame, fw, fh);
+            (fw, fh) = (fh, fw);
+        }
+    }
+
+    #[test]
+    fn nothing_from_a_plain_white_square() {
+        let (w, h) = (300, 300);
+        let mut data = vec![25u8; w * h];
+        for y in 40..260 {
+            for x in 40..260 {
+                data[y * w + x] = 235;
+            }
+        }
+        let frame = Luma::new(w, h, w, &data).unwrap();
+        assert!(straighten(&frame).is_none());
+        assert!(timing_matches(&frame).is_empty());
+    }
+
+    /// A fixture, by its path under `tests/fixtures/` without `.png`: width,
+    /// height, pixels.
+    fn fixture(name: &str) -> (usize, usize, Vec<u8>) {
+        let path = format!("{}/tests/fixtures/{name}.png", env!("CARGO_MANIFEST_DIR"));
+        let image = image::open(path).unwrap().to_luma8();
+        (
+            image.width() as usize,
+            image.height() as usize,
+            image.into_raw(),
+        )
+    }
+
+    /// The fixture centred in a 960 × 720 frame of its own background,
+    /// turned `degrees` about the frame's centre.
+    fn placed(name: &str, degrees: f32) -> (usize, usize, Vec<u8>) {
+        let (w, h, data) = fixture(name);
+        placed_data(w, h, &data, degrees)
+    }
+
+    /// `data` (`w × h`) centred in a 960 × 720 frame of its top-left
+    /// pixel's grey, turned `degrees` about the frame's centre.
+    fn placed_data(w: usize, h: usize, data: &[u8], degrees: f32) -> (usize, usize, Vec<u8>) {
+        let (fw, fh) = (960, 720);
+        let bg = data[0];
+        let mut flat = vec![bg; fw * fh];
+        let (x0, y0) = ((fw - w) / 2, (fh - h) / 2);
+        for y in 0..h {
+            flat[(y0 + y) * fw + x0..(y0 + y) * fw + x0 + w]
+                .copy_from_slice(&data[y * w..(y + 1) * w]);
+        }
+        let src = Luma::new(fw, fh, fw, &flat).unwrap();
+        let (s, c) = degrees.to_radians().sin_cos();
+        let (cx, cy) = (fw as f32 / 2.0, fh as f32 / 2.0);
+        let mut out = vec![bg; fw * fh];
+        for y in 0..fh {
+            for x in 0..fw {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let v = geometry::sample(&src, cx + c * dx + s * dy, cy - s * dx + c * dy);
+                if v > 0.0 {
+                    out[y * fw + x] = v.round() as u8;
+                }
+            }
+        }
+        (fw, fh, out)
+    }
+
+    #[test]
+    fn no_wrong_version_or_grid_is_accepted_in_the_screenshots() {
+        let names = [
+            "screenshots/border1",
+            "screenshots/border2",
+            "screenshots/border3",
+            "screenshots/border4",
+            "screenshots/border5",
+            "screenshots/border6",
+            "synthetic/terminal1",
+            "synthetic/terminal2",
+            "synthetic/terminal3",
+            "synthetic/terminal4",
+            "synthetic/terminal5",
+            "synthetic/terminal6",
+            "synthetic/terminal7",
+            "synthetic/terminal8",
+            "synthetic/terminal9",
+            "synthetic/terminal10",
+        ];
+        for name in names {
+            let grid = if name.starts_with("screenshots/border") {
+                Grid::Border
+            } else {
+                Grid::Timing
+            };
+            let mut frames = vec![("stored".to_string(), fixture(name))];
+            for degrees in [0.0f32, 10.0, -10.0, 20.0, -20.0] {
+                frames.push((format!("960 × 720 at {degrees}°"), placed(name, degrees)));
+            }
+            for (how, (w, h, data)) in frames {
+                let frame = Luma::new(w, h, w, &data).unwrap();
+                let readings = every_reading(&frame);
+                // Whatever reads, reads as version 9 the right way up, once,
+                // from the border when there is one. Every bordered image
+                // reads (step 5).
+                assert!(
+                    readings.len() <= 1,
+                    "{name} {how}: {} readings",
+                    readings.len()
+                );
+                if grid == Grid::Border {
+                    assert_eq!(readings.len(), 1, "{name} {how}");
+                }
+                for (turn, s) in readings {
+                    assert_eq!(
+                        (turn, s.version, s.modules, s.grid),
+                        (0, 9, 53, grid),
+                        "{name} {how}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// What reads `frame`: the scanner's pass with every pass on, and the
+    /// pass it would read on with the border reader taken out (the
+    /// earlier passes, then the timing patterns alone).
+    fn with_and_without_border(
+        w: usize,
+        h: usize,
+        data: &[u8],
+        payload: &[u8],
+    ) -> (String, String) {
+        let luma = Luma::new(w, h, w, data).unwrap();
+        let show = |c: Option<(&[u8], crate::Pass)>| match c {
+            None => "-".to_string(),
+            Some((bytes, pass)) => {
+                assert_eq!(bytes, payload);
+                format!("{pass:?}")
+            }
+        };
+        let all = crate::Scanner::new(crate::ScanOptions::default()).scan(luma);
+        let with = show(all.codes.first().map(|c| (&c.bytes[..], c.pass)));
+        let earlier = crate::Scanner::new(crate::ScanOptions {
+            straighten: false,
+            ..crate::ScanOptions::default()
+        })
+        .scan(luma);
+        let without = if let Some(c) = earlier.codes.first() {
+            show(Some((&c.bytes[..], c.pass)))
+        } else {
+            let timing = every_reading(&luma)
+                .into_iter()
+                .find(|(_, s)| s.grid == Grid::Timing);
+            show(
+                timing
+                    .as_ref()
+                    .map(|(_, s)| (&s.bytes[..], crate::Pass::Timing)),
+            )
+        };
+        (with, without)
+    }
+
+    /// The owner's question (2026-12-06): does the border add reads the
+    /// timing patterns miss? Prints a table; asserts nothing.
+    #[test]
+    #[ignore = "an experiment: run with --ignored --nocapture"]
+    fn border_experiment() {
+        let payload = "flankr scanner test: half-height with calibration border, ".to_string()
+            + &"x".repeat(112);
+        println!("== bordered screenshots: case, with border, without border reader");
+        for k in 1..=6 {
+            let name = &format!("screenshots/border{k}");
+            let (w, h, data) = fixture(name);
+            let (a, b) = with_and_without_border(w, h, &data, payload.as_bytes());
+            println!("{name} stored | {a} | {b}");
+            for degrees in [0.0f32, 10.0, -10.0, 20.0, -20.0] {
+                let (w, h, data) = placed(name, degrees);
+                let (a, b) = with_and_without_border(w, h, &data, payload.as_bytes());
+                println!("{name} 960x720 {degrees} | {a} | {b}");
+            }
+        }
+        println!("== synthetic, the same code drawn with the border and without, 960x720");
+        println!(
+            "== case | bordered, scanner | bordered, scanner without border reader | borderless, scanner | straightener alone: bordered by border, bordered by timing, borderless by timing"
+        );
+        let payloads = [
+            "flankr://host.example:443/pair#abc",
+            "flankr://pair.example.invalid:443/pair#flankr1fv5qJixMbtxzPRpG2WhuL4WYiMwhhAoSznsZvnkLSEEwB5mJ9RkiPa1X2ohFCeJ",
+            payload.as_str(),
+        ];
+        let blurred = |data: &[u8], size: usize| -> Vec<u8> {
+            // A 3 × 3 box blur, as a slightly soft camera.
+            let mut out = data.to_vec();
+            for y in 1..size - 1 {
+                for x in 1..size - 1 {
+                    let mut sum = 0u32;
+                    for dy in 0..3 {
+                        for dx in 0..3 {
+                            sum += data[(y + dy - 1) * size + x + dx - 1] as u32;
+                        }
+                    }
+                    out[y * size + x] = (sum / 9) as u8;
+                }
+            }
+            out
+        };
+        let grids = |w: usize, h: usize, data: &[u8], p: &str| -> (bool, bool) {
+            let luma = Luma::new(w, h, w, data).unwrap();
+            let r = every_reading(&luma);
+            let by = |g: Grid| {
+                r.iter()
+                    .any(|(_, s)| s.grid == g && s.bytes == p.as_bytes())
+            };
+            (by(Grid::Border), by(Grid::Timing))
+        };
+        let yn = |b: bool| if b { "yes" } else { "no" };
+        for p in payloads {
+            let n = qrcode::QrCode::new(p.as_bytes()).unwrap().width();
+            for (module, top) in [(3, 0.42), (4, 0.42), (5, 0.42), (3, 0.36), (4, 0.5)] {
+                let size = (n + 10) * module + 48;
+                let (bd, _) = bordered_code(p, module, top, (size, size), (24, 24), 25);
+                let (td, _) = terminal_code(p, module, top, (size, size), (24, 24), 25);
+                for blur in [false, true] {
+                    let (bd, td) = if blur {
+                        (blurred(&bd, size), blurred(&td, size))
+                    } else {
+                        (bd.clone(), td.clone())
+                    };
+                    for degrees in [0.0f32, 10.0, -10.0, 20.0, -20.0] {
+                        let (w, h, b) = placed_data(size, size, &bd, degrees);
+                        let (a, x) = with_and_without_border(w, h, &b, p.as_bytes());
+                        let (bb, bt) = grids(w, h, &b, p);
+                        let (w, h, t) = placed_data(size, size, &td, degrees);
+                        let (plain, _) = with_and_without_border(w, h, &t, p.as_bytes());
+                        let (_, tt) = grids(w, h, &t, p);
+                        println!(
+                            "n{n} {module}px top{top} blur {} {degrees} | {a} | {x} | {plain} | {} {} {}",
+                            yn(blur),
+                            yn(bb),
+                            yn(bt),
+                            yn(tt)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
