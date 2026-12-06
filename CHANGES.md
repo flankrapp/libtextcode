@@ -376,3 +376,26 @@ Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, steps 4 and 5. Thi
 - **Bright area.** It is located once per frame.
 
 On the sweep, 3740 of 8008 views read before these changes and 4392 after. `every_pass_adds_reads` is unchanged. In `no_wrong_version_or_grid_is_accepted_in_the_screenshots`, a bordered image may now also read from its timing patterns beside its border. The checks on version, side and turn stand.
+
+## 2026-12-06 16:50 EST — the QR drawing plan, step 1: the drawing moved
+
+Plan: `docs/design/20261206_01_QR_DRAWING_PLAN.md`, step 1. Implementation
+begins, and the plan is now `In implementation`.
+
+- **The drawing.** flankr's qrcodeurl 0.1.3 (at cf7bdb2) is now
+  `libtextcode::draw`, in `src/draw/mod.rs` and `src/draw/png.rs`, behind
+  the `draw` feature, which is off by default. `qrcode`, `miniz_oxide` and
+  `base64` are optional dependencies, so a build without the feature
+  compiles none of them.
+- **The API.** It is decision 3's. `terminal_black_on_white` and
+  `terminal_bordered` take a `Colors`, which has only `Ansi16` in this
+  step; that drawing is byte for byte qrcodeurl's.
+- **The tests.** qrcodeurl's tests are now `tests/draw.rs` (it needs
+  `draw`), with its four reference drawings in `tests/fixtures/draw/`, and
+  `png` 0.18 joins the dev-dependencies. The image-fixture checks in
+  `tests/fixtures.rs` skip `tests/fixtures/draw/`, which holds text.
+- **A departure, small.** Ported tests that used a made-up tailnet host
+  (`m4.tail1a2b3c.ts.net`) now use `pair.example.invalid`, the reserved
+  test host of this repository's other tests. No reference drawing used
+  that host, so they are unchanged.
+
