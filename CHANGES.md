@@ -361,3 +361,18 @@ This adds a tool. It changes neither the crate nor the plan.
   `out/`, with its manifest and a `LOG.md` entry (Rule 3.5). Captures
   become fixtures only after the owner's privacy review, cropped and
   re-encoded as decision 8's amendment says.
+
+## 2026-12-06 15:46 EST — the QR reader extraction plan: a camera simulator, and the straightener off axis
+
+Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, steps 4 and 5. This is routine work under them, on the owner's request for camera angles of a screen.
+
+- **Test camera.** `tests/common/camera.rs` (test-only) photographs a capture from a camera off axis: yaw, pitch, roll, skew, keystone, distance and off-centre placement, resampled into a 1280 × 720 or 960 × 720 frame with a slight blur, light noise and JPEG at quality 85. It is deterministic.
+- **The sweep.** `camera_sweep` (ignored) runs over a TermCapture run. `tests/camera.rs` reads the three committed captures from five moderate views. The evidence is in `out/camera_sim/`.
+- **Fourth corner from the finder patterns.** It completes the parallelogram with its sides scaled by the finders' module ratios.
+- **Timing refit.** It leaves the unmeasured bottom-right corner out.
+- **Far-corner search.** When nothing else reads, the likeliest finder code's far corner is searched for, up to 2 modules each way (40 places).
+- **Border around a finder code.** A code found by its finder patterns is read from a border around it when there is one. The border is placed from the code's corners, or from the bright area's corners when they lie within 2 modules of that.
+- **The `█` of the new rulers.** It is read as filling its glyph box only. Terminal.app leaves a light gap below it once there is line spacing, so the bottom module is sampled between the `▀`'s end and the box's end.
+- **Bright area.** It is located once per frame.
+
+On the sweep, 3740 of 8008 views read before these changes and 4392 after. `every_pass_adds_reads` is unchanged. In `no_wrong_version_or_grid_is_accepted_in_the_screenshots`, a bordered image may now also read from its timing patterns beside its border. The checks on version, side and turn stand.
