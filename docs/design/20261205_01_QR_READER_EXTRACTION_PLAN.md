@@ -242,3 +242,39 @@ file. The second plan's format of our own will sit beside it.
 3. **Step 8's version:** libmobile 0.5.8, a patch like 0.5.7, or 0.6.0
    because the reader now reads codes it missed? 0.5.7 was a patch on
    the owner's word.
+
+## Amendment — 2026-12-05 21:53 EST: approved; the open questions answered; camera photos in the repository
+
+The owner, 2026-12-05: "yes to all of those, if we include camera shots in
+the repository they need to be stripped and converted to jpeg or png at the
+smallest reasonable resolution". The plan is approved. It stays `Draft`
+until its first implementing commit (Rule 1.5).
+
+This amendment replaces section 4, "Open questions", with these answers:
+
+1. **Publication.** libtextcode is public at `github.com/tmzt/libtextcode`
+   and mirrored at `github.com/flankrapp/libtextcode`, pushed to both ref
+   for ref.
+2. **The border.** Whether the calibration border stays is decided after
+   step 5, from its results, and recorded as an amendment.
+3. **libmobile's version at step 8:** 0.5.8, a patch, as 0.5.7 was.
+
+It adds to decision 8 and step 6. A camera photo goes into
+`tests/fixtures/` only in this form:
+
+- **Stripped:** re-encoded from its pixels alone, so no EXIF, GPS, maker
+  notes, ICC profile, XMP or thumbnail is carried over. A test,
+  `fixtures_carry_no_metadata`, checks that every fixture holds only the
+  image chunks or segments it needs: for PNG `IHDR`, `IDAT` and `IEND`;
+  for JPEG no `APPn` segment other than a bare JFIF `APP0`.
+- **Small:** cropped to the code and its border with a margin of two
+  modules, and scaled down to the smallest size that still decodes. That
+  is about 4 pixels per module, and never more than 6, so a version 9 code
+  is at most about 400 pixels on a side.
+- **8-bit greyscale,** PNG when the image is a clean screenshot and JPEG
+  (quality 85) when it is a camera photo, whichever is smaller for the
+  same decode result.
+- **The originals stay out of the repository,** under the gitignored
+  `out/`, with the same file names.
+
+The screenshots of decision 8 follow the same rules.
