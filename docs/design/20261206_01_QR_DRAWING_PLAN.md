@@ -172,3 +172,9 @@ terminals support them.
 1. **Kitty and iTerm2 inline images**: whether `flankr pair` should use
    them where the terminal speaks them (a PNG needs no line spacing). Not
    decided here; the functions move either way.
+
+## Amendment — 2026-12-06 16:45 EST: approved
+
+The owner, 2026-12-06: "yes, approve the QR drawing plan". The plan is
+approved as written. Its status stays `Draft` until the commit that starts
+step 1, which sets `In implementation` (Rule 1.5).
