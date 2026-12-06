@@ -433,3 +433,20 @@ Decided:
 3. Items 2 and 3 of the 12:33 EST amendment stand: the reader still reads
    codes without a border, and a code format of our own is the second plan
    of this repository.
+
+## Amendment — 2026-12-06 16:45 EST: drawing moves to the QR drawing plan
+
+The owner approved `docs/design/20261206_01_QR_DRAWING_PLAN.md` on
+2026-12-06, after agreeing that it would be named here. That plan replaces
+two pieces of text in this plan:
+- decision 6's "libtextcode reads it but does not draw it": libtextcode
+  now draws the border too, in its `draw` feature;
+- the covers' "Not covered: … what a terminal program prints": what a
+  terminal program prints is drawn by libtextcode and printed by that
+  program.
+
+The 16:05 EST amendment's "`examples/terminal.rs --border` is the
+reference drawing" becomes the library's `Qr::terminal_bordered`, which
+the example wraps (that plan's decision 5). Step 7 (release 0.1.0) carries
+that plan's steps 1 to 3, as its step 4 says. The second plan of this
+repository is that plan; the code format of our own is a later one.
