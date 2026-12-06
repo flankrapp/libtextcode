@@ -261,17 +261,17 @@ pub(crate) fn measure(frame: &Luma<'_>, h: &Homography, n: usize) -> Option<Timi
 }
 
 /// The homography fitted again (decision 5.4) from the quiet zone's corners
-/// and the measured centres of the dashes and ticks, each against where it
-/// should be.
+/// (all but the bottom-right) and the measured centres of the dashes and
+/// ticks, each against where it should be.
 pub(crate) fn refit(quad: &[(f32, f32); 4], h: &Homography, t: &Timing) -> Option<Homography> {
     let (s, rows) = sides(t.n);
-    let mut src: Vec<(f64, f64)> = vec![
-        (0.0, 0.0),
-        (s as f64, 0.0),
-        (s as f64, rows as f64),
-        (0.0, rows as f64),
-    ];
-    let mut dst: Vec<(f64, f64)> = quad.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
+    // The bottom-right corner is left out: nothing there was measured,
+    // and off axis it lies away from where the other three put it.
+    let mut src: Vec<(f64, f64)> = vec![(0.0, 0.0), (s as f64, 0.0), (0.0, rows as f64)];
+    let mut dst: Vec<(f64, f64)> = [quad[0], quad[1], quad[3]]
+        .iter()
+        .map(|&(x, y)| (x as f64, y as f64))
+        .collect();
     let mut add = |ideal: (f32, f32), measured: (f32, f32)| {
         src.push((ideal.0 as f64, ideal.1 as f64));
         dst.push((measured.0 as f64, measured.1 as f64));

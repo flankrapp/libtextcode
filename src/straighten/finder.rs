@@ -272,7 +272,8 @@ pub(crate) fn candidates(binary: &Binary) -> Vec<([(f32, f32); 4], usize)> {
 }
 
 /// The quiet zone's corners for side `n`, from the three finders' centres
-/// and the fourth corner that completes their parallelogram.
+/// and a fourth that completes their parallelogram, its sides scaled by
+/// the finders' module ratios.
 fn quad(tl: &Finder, tr: &Finder, bl: &Finder, n: usize) -> Option<[(f32, f32); 4]> {
     let s = n as f64 + 2.0 * QUIET as f64;
     let rows = (s + 1.0) / 2.0;
@@ -285,7 +286,13 @@ fn quad(tl: &Finder, tr: &Finder, bl: &Finder, n: usize) -> Option<[(f32, f32); 
         (far, far / 2.0),
         (near, far / 2.0),
     ];
-    let br = (tr.x + bl.x - tl.x, tr.y + bl.y - tl.y);
+    // The fourth centre: off axis, the far side is shorter or longer than
+    // the near one by as much as the finders' modules are, so the
+    // parallelogram's sides are scaled by those ratios.
+    let (down, across) = (tr.down / tl.down, bl.across / tl.across);
+    let from_tr = (tr.x + (bl.x - tl.x) * down, tr.y + (bl.y - tl.y) * down);
+    let from_bl = (bl.x + (tr.x - tl.x) * across, bl.y + (tr.y - tl.y) * across);
+    let br = ((from_tr.0 + from_bl.0) / 2.0, (from_tr.1 + from_bl.1) / 2.0);
     let dst = [(tl.x, tl.y), (tr.x, tr.y), br, (bl.x, bl.y)].map(|(x, y)| (x as f64, y as f64));
     let h = Homography::fit(&src, &dst)?;
     let corners = [(0.0, 0.0), (s, 0.0), (s, rows), (0.0, rows)];

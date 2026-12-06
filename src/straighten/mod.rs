@@ -18,6 +18,8 @@ mod border;
 mod finder;
 mod geometry;
 mod locate;
+#[cfg(test)]
+mod sweep;
 mod ticks;
 mod timing;
 
@@ -67,13 +69,19 @@ fn decode(grey: &[u8], n: usize, per_band: bool) -> Option<(Vec<u8>, u8)> {
 ///
 /// 1. a calibration border found by its tick rows, its grid from the
 ///    ticks and rulers;
-/// 2. a code found by its finder patterns, its grid from QR's timing
-///    patterns;
-/// 3. as a last resort, the largest bright, roughly square area, read
-///    from a border and then from the timing patterns, at each quarter
-///    turn and version.
+/// 2. a code found by its finder patterns, its grid from a border around
+///    it when there is one, else from QR's timing patterns;
+/// 3. the largest bright, roughly square area, read from a border and
+///    then from the timing patterns, at each quarter turn and version;
+/// 4. as a last resort, the likeliest code of step 2 again, from its
+///    timing patterns with the far corner searched for
+///    ([`read_timing_far_corner`]), which a view off axis needs: up to 40
+///    more reads of the grid.
 pub(crate) fn straighten(frame: &Luma<'_>) -> Option<Straightened> {
     let binary = geometry::Binary::of(frame);
+    // The bright area, located once, when first needed.
+    let located = std::cell::OnceCell::new();
+    let bright = || *located.get_or_init(|| locate::locate(frame));
     let from_ticks = || {
         ticks::candidates(&binary)
             .into_iter()
@@ -81,25 +89,113 @@ pub(crate) fn straighten(frame: &Luma<'_>) -> Option<Straightened> {
                 (0..4).find_map(|turn| read_border(frame, &turned(&quad, turn), n))
             })
     };
+    // A code found by its finder patterns is read from a border around
+    // it when there is one, else from its timing patterns.
     let from_finders = || {
         finder::candidates(&binary)
             .into_iter()
-            .find_map(|(quad, n)| read_timing(frame, &quad, n))
+            .find_map(|(quad, n)| {
+                // A border placed from `q`, or from the bright area's
+                // corners where they lie close to it.
+                let border = |q: [(f32, f32); 4]| {
+                    read_border(frame, &q, n)
+                        .or_else(|| read_border(frame, &edge_of(bright(), &q, n)?, n))
+                };
+                match read_timing_at(frame, &quad, n) {
+                    // Read: the code's corners place a border, if any, well.
+                    Some(read) => border_around_code(&read.corners, n)
+                        .and_then(border)
+                        .or(Some(read)),
+                    // Not read: a border placed from the finder patterns.
+                    None => border_around_finders(frame, &quad, n).and_then(border),
+                }
+            })
+    };
+    // Last, the likeliest of the finder patterns' codes again, with the
+    // far corner moved.
+    let far_corner = || {
+        let (quad, n) = finder::candidates(&binary).into_iter().next()?;
+        read_timing_far_corner(frame, &quad, n)
     };
     from_ticks()
         .or_else(from_finders)
-        .or_else(|| from_bright_area(frame))
+        .or_else(|| from_bright_area(frame, bright()))
+        .or_else(far_corner)
+}
+
+/// Where a calibration border would lie around a code whose timing-layout
+/// quad (quiet zone of 4 modules) is `quad`: one module in from each side
+/// (two of quiet zone and a ruler cell), and the same text rows (a row of
+/// quiet zone and a tick row above, the same below).
+///
+/// The finder patterns place the quad only roughly, so it is first refined
+/// from the timing patterns where they measure.
+fn border_around_finders(
+    frame: &Luma<'_>,
+    quad: &[(f32, f32); 4],
+    n: usize,
+) -> Option<[(f32, f32); 4]> {
+    let coarse = timing::coarse(quad, n)?;
+    let h = timing::measure(frame, &coarse, n)
+        .and_then(|t| timing::refit(quad, &coarse, &t))
+        .unwrap_or(coarse);
+    border_in(&h, n)
+}
+
+/// The border's quad around a code read with these corners (top-left,
+/// top-right, bottom-right, bottom-left of its modules).
+fn border_around_code(corners: &[(f32, f32); 4], n: usize) -> Option<[(f32, f32); 4]> {
+    let (near, far) = (4.0, 4.0 + n as f64);
+    let src = [
+        (near, near / 2.0),
+        (far, near / 2.0),
+        (far, far / 2.0),
+        (near, far / 2.0),
+    ];
+    let dst = corners.map(|(x, y)| (x as f64, y as f64));
+    border_in(&geometry::Homography::fit(&src, &dst)?, n)
+}
+
+/// The bright area's corners, when they lie within two modules of where
+/// the code puts its border (`q`), turned to match: the border's own
+/// edge, which places it more closely than a code read off axis does.
+fn edge_of(
+    bright: Option<[(f32, f32); 4]>,
+    q: &[(f32, f32); 4],
+    n: usize,
+) -> Option<[(f32, f32); 4]> {
+    let bright = bright?;
+    let module = (q[1].0 - q[0].0).hypot(q[1].1 - q[0].1) / (n + 6) as f32;
+    (0..4).map(|t| turned(&bright, t)).find(|b| {
+        b.iter()
+            .zip(q)
+            .all(|(p, r)| (p.0 - r.0).hypot(p.1 - r.1) <= 2.0 * module)
+    })
+}
+
+/// The border's quad through `h`, a timing-layout homography for side `n`.
+fn border_in(h: &geometry::Homography, n: usize) -> Option<[(f32, f32); 4]> {
+    let (cols, rows) = ((n + 8) as f32, (n + 9) as f32 / 2.0);
+    Some(
+        [
+            (1.0, 0.0),
+            (cols - 1.0, 0.0),
+            (cols - 1.0, rows),
+            (1.0, rows),
+        ]
+        .map(|(u, v)| h.map(u, v)),
+    )
 }
 
 /// The last resort: the largest bright area, read from a border at any
 /// quarter turn and version, and failing that from its timing patterns.
-fn from_bright_area(frame: &Luma<'_>) -> Option<Straightened> {
-    let quad = locate::locate(frame)?;
+fn from_bright_area(frame: &Luma<'_>, quad: Option<[(f32, f32); 4]>) -> Option<Straightened> {
+    let quad = quad?;
     let turns = || (0..4).map(|turn| turned(&quad, turn));
     turns()
         .find_map(|q| border::candidates(&q).find_map(|n| read_border(frame, &q, n)))
         .or_else(|| {
-            turns().find_map(|q| timing::candidates(&q).find_map(|n| read_timing(frame, &q, n)))
+            turns().find_map(|q| timing::candidates(&q).find_map(|n| read_timing_at(frame, &q, n)))
         })
 }
 
@@ -142,11 +238,67 @@ fn read_border(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straig
     first_decoded(grids, n, Grid::Border, |h| border::code_corners(h, n))
 }
 
+/// Every way the straightener reads the code as side `n` on `q` from its
+/// timing patterns: as it is, then with the far corner searched for.
+#[cfg(test)]
+fn read_timing(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
+    read_timing_at(frame, q, n).or_else(|| read_timing_far_corner(frame, q, n))
+}
+
 /// Reads the code as side `n` on `q`: the timing patterns must pass the
 /// checks, and the modules must then decode as that version.
-fn read_timing(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
+fn read_timing_at(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
     let h = timing::coarse(q, n)?;
     let t = timing::measure(frame, &h, n)?;
+    read_timing_with(frame, q, n, h, t)
+}
+
+/// Reads the code as side `n` with `q`'s bottom-right corner moved, when
+/// the timing patterns measure on `q` itself.
+///
+/// The timing patterns run along the code's top and left only, so they
+/// do not pin its bottom-right corner, which a view off axis moves away
+/// from where the other three put it. The corner is moved by up to
+/// [`FAR_CORNER_SEARCH`] modules each way, nearest first (half-module
+/// steps within a module, whole modules beyond: 40 places), and the code
+/// read again at each.
+fn read_timing_far_corner(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straightened> {
+    let h = timing::coarse(q, n)?;
+    timing::measure(frame, &h, n)?;
+    {
+        let module = (q[1].0 - q[0].0).hypot(q[1].1 - q[0].1) / (n as f32 + 8.0);
+        // Half-module steps within a module, whole modules beyond.
+        let steps = (2.0 * FAR_CORNER_SEARCH) as i32;
+        let mut offsets: Vec<(i32, i32)> = (-steps..=steps)
+            .flat_map(|dy| (-steps..=steps).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| {
+                (dx, dy) != (0, 0)
+                    && ((dx.abs() <= 2 && dy.abs() <= 2) || (dx % 2 == 0 && dy % 2 == 0))
+            })
+            .collect();
+        offsets.sort_by_key(|&(dx, dy)| dx * dx + dy * dy);
+        offsets.into_iter().find_map(|(dx, dy)| {
+            let mut q2 = *q;
+            q2[2].0 += dx as f32 * 0.5 * module;
+            q2[2].1 += dy as f32 * 0.5 * module;
+            let h = timing::coarse(&q2, n)?;
+            let t = timing::measure(frame, &h, n)?;
+            read_timing_with(frame, &q2, n, h, t)
+        })
+    }
+}
+
+/// How far, in modules, [`read_timing_far_corner`] moves the bottom-right
+/// corner.
+const FAR_CORNER_SEARCH: f32 = 2.0;
+
+fn read_timing_with(
+    frame: &Luma<'_>,
+    q: &[(f32, f32); 4],
+    n: usize,
+    h: geometry::Homography,
+    t: timing::Timing,
+) -> Option<Straightened> {
     // The refitted grid first, then the coarse one it came from.
     let refitted =
         timing::refit(q, &h, &t).and_then(|h2| timing::measure(frame, &h2, n).map(|t2| (h2, t2)));
@@ -172,6 +324,11 @@ fn every_reading(frame: &Luma<'_>) -> Vec<(usize, Straightened)> {
         }
     }
     for (quad, n) in finder::candidates(&binary) {
+        out.extend(
+            border_around_finders(frame, &quad, n)
+                .and_then(|q| read_border(frame, &q, n))
+                .map(|s| (0, s)),
+        );
         out.extend(read_timing(frame, &quad, n).map(|s| (0, s)));
     }
     if let Some(quad) = locate::locate(frame) {
@@ -307,18 +464,23 @@ pub(crate) mod tests {
         at: (usize, usize),
         bg: u8,
     ) -> (Vec<u8>, usize) {
-        bordered_code_with(payload, module, (0.0, top), false, size, at, bg)
+        bordered_code_with(payload, module, (0.0, top), false, true, size, at, bg)
     }
 
     /// As [`bordered_code`], with the half block's glyph drawn over
     /// `glyph` (from, to) of each row, as a terminal may place it, the
     /// rest of the row in the cell's background (the bottom module), and,
-    /// when `new_rulers`, rulers alternating `█` and `▀` from `█`.
+    /// when `new_rulers`, rulers alternating `█` and `▀` from `█`: the `█`
+    /// over the whole row when `block_fills_row`, else over its glyph box
+    /// only (the `▀`'s glyph and as much again below it), as Terminal.app
+    /// draws it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bordered_code_with(
         payload: &str,
         module: usize,
         glyph: (f32, f32),
         new_rulers: bool,
+        block_fills_row: bool,
         (w, h): (usize, usize),
         at: (usize, usize),
         bg: u8,
@@ -343,7 +505,15 @@ pub(crate) mod tests {
                     (tick, tick)
                 } else if cell == 0 || cell == cols - 1 {
                     let full = new_rulers && (row - 1).is_multiple_of(2);
-                    (true, full)
+                    if full && !block_fills_row {
+                        // `█` drawn in its glyph box only: the box's top
+                        // half is the `▀`'s glyph.
+                        let end = (glyph.0 + 2.0 * (glyph.1 - glyph.0)).min(1.0);
+                        let dark = f >= glyph.0 && f < end;
+                        (dark, dark)
+                    } else {
+                        (true, full)
+                    }
                 } else {
                     let (mx, my) = (cell - 1, 2 * (row - 1));
                     let dark = |my: usize| {
@@ -372,13 +542,21 @@ pub(crate) mod tests {
         for payload in payloads {
             for module in [3, 4, 6] {
                 for glyph in [(0.0, 0.42), (0.33, 0.67), (0.1, 0.5), (0.0, 0.5)] {
-                    for bg in [25, 235] {
+                    for (bg, fills) in [(25, true), (235, true), (25, false), (235, false)] {
                         let (w, h) = (700, 700);
-                        let (data, n) =
-                            bordered_code_with(payload, module, glyph, true, (w, h), (31, 17), bg);
+                        let (data, n) = bordered_code_with(
+                            payload,
+                            module,
+                            glyph,
+                            true,
+                            fills,
+                            (w, h),
+                            (31, 17),
+                            bg,
+                        );
                         let frame = Luma::new(w, h, w, &data).unwrap();
                         let how = format!(
-                            "{} chars, {module} px, glyph {glyph:?}, bg {bg}",
+                            "{} chars, {module} px, glyph {glyph:?}, bg {bg}, █ fills its row: {fills}",
                             payload.len()
                         );
                         let got = straighten(&frame).unwrap_or_else(|| panic!("{how}"));
@@ -484,7 +662,7 @@ pub(crate) mod tests {
 
     /// A fixture, by its path under `tests/fixtures/` without `.png`: width,
     /// height, pixels.
-    fn fixture(name: &str) -> (usize, usize, Vec<u8>) {
+    pub(super) fn fixture(name: &str) -> (usize, usize, Vec<u8>) {
         let path = format!("{}/tests/fixtures/{name}.png", env!("CARGO_MANIFEST_DIR"));
         let image = image::open(path).unwrap().to_luma8();
         (
@@ -561,23 +739,25 @@ pub(crate) mod tests {
             for (how, (w, h, data)) in frames {
                 let frame = Luma::new(w, h, w, &data).unwrap();
                 let readings = every_reading(&frame);
-                // Whatever reads, reads as version 9 the right way up, once,
-                // from the border when there is one. Every bordered image
-                // reads (step 5).
-                assert!(
-                    readings.len() <= 1,
-                    "{name} {how}: {} readings",
-                    readings.len()
-                );
+                // Whatever reads, reads as version 9 the right way up, once
+                // per grid: from the border when there is one (every
+                // bordered image reads, step 5), and perhaps from its
+                // timing patterns too, which the finder route finds inside
+                // a border as well; a borderless image from its timing
+                // patterns only.
+                let grids: Vec<Grid> = readings.iter().map(|(_, s)| s.grid).collect();
                 if grid == Grid::Border {
-                    assert_eq!(readings.len(), 1, "{name} {how}");
+                    assert!(
+                        grids.contains(&Grid::Border)
+                            && grids.len() <= 2
+                            && grids.iter().filter(|&&g| g == Grid::Border).count() == 1,
+                        "{name} {how}: {grids:?}"
+                    );
+                } else {
+                    assert!(readings.len() <= 1, "{name} {how}: {grids:?}");
                 }
                 for (turn, s) in readings {
-                    assert_eq!(
-                        (turn, s.version, s.modules, s.grid),
-                        (0, 9, 53, grid),
-                        "{name} {how}"
-                    );
+                    assert_eq!((turn, s.version, s.modules), (0, 9, 53), "{name} {how}");
                 }
             }
         }
@@ -751,4 +931,90 @@ fn row_geometry_of_termcapture_cases() {
             None => println!("{name} | not measured"),
         }
     }
+}
+
+/// Why the straightener did not read a code whose corners in `frame` are
+/// `truth` (top-left first) and whose side is `n`: the furthest any
+/// candidate got.
+///
+/// - `"locate"`: no candidate of any route lies on the code;
+/// - `"size"`: one lies on it, but only with the wrong side;
+/// - `"grid"`: one lies on it with the right side, but its border or
+///   timing patterns fail their checks;
+/// - `"sampling"`: the grid was measured, but the modules sampled on it do
+///   not decode;
+/// - `"read"`: a candidate reads (another route or pass read wrongly
+///   first).
+#[cfg(test)]
+pub(crate) fn diagnose(frame: &Luma<'_>, truth: &[(f32, f32); 4], n: usize) -> &'static str {
+    let binary = geometry::Binary::of(frame);
+    let side = (truth[1].0 - truth[0].0)
+        .hypot(truth[1].1 - truth[0].1)
+        .max(1.0);
+    let on_code = |c: &[(f32, f32); 4]| {
+        (0..4).any(|t| {
+            (0..4).all(|i| {
+                let (p, q) = (c[(i + t) % 4], truth[i]);
+                (p.0 - q.0).hypot(p.1 - q.1) <= 0.1 * side
+            })
+        })
+    };
+    // (quad, side, whether a border's)
+    type Candidate = ([(f32, f32); 4], usize, bool);
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for (q, m) in ticks::candidates(&binary) {
+        for t in 0..4 {
+            candidates.push((turned(&q, t), m, true));
+        }
+    }
+    for (q, m) in finder::candidates(&binary) {
+        if let Some(b) = border_around_finders(frame, &q, m) {
+            candidates.push((b, m, true));
+        }
+        candidates.push((q, m, false));
+    }
+    if let Some(q) = locate::locate(frame) {
+        for t in 0..4 {
+            let q = turned(&q, t);
+            candidates.extend(border::candidates(&q).map(|m| (q, m, true)));
+            candidates.extend(timing::candidates(&q).map(|m| (q, m, false)));
+        }
+    }
+    let rank = ["locate", "size", "grid", "sampling", "read"];
+    let mut best = 0;
+    for (q, m, is_border) in candidates {
+        let reached = if is_border {
+            let Some(h) = border::coarse(&q, m) else {
+                continue;
+            };
+            if !on_code(&border::code_corners(&h, m)) {
+                0
+            } else if m != n {
+                1
+            } else if border::measure(frame, &h, m).is_none() {
+                2
+            } else if read_border(frame, &q, m).is_none() {
+                3
+            } else {
+                4
+            }
+        } else {
+            let Some(h) = timing::coarse(&q, m) else {
+                continue;
+            };
+            if !on_code(&timing::code_corners(&h, m)) {
+                0
+            } else if m != n {
+                1
+            } else if timing::measure(frame, &h, m).is_none() {
+                2
+            } else if read_timing(frame, &q, m).is_none() {
+                3
+            } else {
+                4
+            }
+        };
+        best = best.max(reached);
+    }
+    rank[best]
 }

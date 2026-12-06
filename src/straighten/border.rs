@@ -34,6 +34,9 @@ const HALF: f32 = 0.2;
 /// How far, in cells, the first tick and dash may lie from where the
 /// layout puts them.
 const SLACK: f32 = 0.75;
+/// The shortest run, in rows, taken for a ruler's `█`: its glyph box
+/// less a gap of up to 8 px in rows of 16 px or more.
+const FULL_BLOCK: f32 = 0.55;
 /// How far a pair of rows' pitch may stray from the mean, as a fraction.
 const EVEN_ROWS: f32 = 0.25;
 /// How much darker than the cells beside it a corner tick must be, as a
@@ -154,17 +157,22 @@ fn dashes(runs: &[Span], s: Sides) -> Option<Ruler> {
     })
 }
 
-/// Alternating `█` and `▀` from row 1. Each `█` row's start is where its
-/// pair of rows begins; the dark part of each `▀` row (joined to the `█`
-/// above it when no line spacing parts them) is where the top band lies
-/// within a row. Every row is sampled with the mean top band: the top
-/// module at its centre, the bottom module at the centre of the larger
-/// part of the row outside it.
+/// Alternating `█` and `▀` from row 1.
+///
+/// A terminal draws both glyphs in the same glyph box, which need not fill
+/// the row: Terminal.app leaves a light gap of 2 to 8 px below its `█`
+/// once there is line spacing. So each `█` run's start is the top of its
+/// row's glyph box, one per pair of rows; the `▀` run of the next row
+/// starts a row's pitch lower and ends where the glyph box's top half
+/// does. Where no line spacing parts them, the `█` runs on into the `▀`
+/// and fills its row. Each row's top module is sampled at the centre of
+/// the `▀`'s dark part and its bottom module between that and the end of
+/// the glyph box, the part of the row's background known to be its own.
 fn alternating(runs: &[Span], s: Sides) -> Option<Ruler> {
     let pairs = s.code_rows.div_ceil(2);
-    // The `█` rows: dark at least most of a row, one per pair of rows.
+    // The `█` rows: dark over most of a row, one per pair of rows.
     let full: Vec<usize> = (0..runs.len())
-        .filter(|&i| runs[i].1 - runs[i].0 >= 0.75)
+        .filter(|&i| runs[i].1 - runs[i].0 >= FULL_BLOCK)
         .collect();
     if full.len() != pairs {
         return None;
@@ -185,41 +193,40 @@ fn alternating(runs: &[Span], s: Sides) -> Option<Ruler> {
     {
         return None;
     }
-    // The `▀` rows' dark parts, from their rows' tops.
-    let mut glyphs: Vec<(f32, f32)> = Vec::new();
+    // Per pair with a `▀` row: the `█`'s length, and the `▀`'s dark part
+    // from the top of its glyph box (start, end).
+    let mut block = Vec::new();
+    let mut half = Vec::new();
     for (j, &i) in full.iter().enumerate() {
         if 2 * j + 2 > s.code_rows {
             break;
         }
-        let top = starts[j] + pitch;
-        let b = runs[i].1;
-        let glyph = if b > top + 0.05 {
-            // Joined to the `█` above: the top band starts at the row's top.
-            (top, b)
+        let next_top = starts[j] + pitch;
+        let (a, b) = runs[i];
+        if b > next_top + 0.1 * pitch {
+            // Joined: the `█` fills its row, the `▀` starts on its row's top.
+            block.push(next_top - a);
+            half.push((0.0, b - next_top));
         } else {
-            let next = runs.get(i + 1)?;
-            if next.0 >= top + pitch || next.1 - next.0 >= 0.75 {
+            let &(c, d) = runs.get(i + 1)?;
+            if (c - next_top).abs() > 0.5 * pitch || d - c >= FULL_BLOCK {
                 return None;
             }
-            (next.0.max(top), next.1)
-        };
-        glyphs.push((glyph.0 - top, glyph.1 - top));
+            block.push(b - a);
+            half.push((c - next_top, d - next_top));
+        }
     }
-    if glyphs.is_empty() {
+    if block.is_empty() {
         return None;
     }
-    let count = glyphs.len() as f32;
-    let g0 = glyphs.iter().map(|g| g.0).sum::<f32>() / count;
-    let g1 = glyphs.iter().map(|g| g.1).sum::<f32>() / count;
-    if !(g1 > g0 && g1 - g0 < 0.8 * pitch) {
+    let count = block.len() as f32;
+    let g1 = block.iter().sum::<f32>() / count;
+    let h0 = half.iter().map(|h| h.0).sum::<f32>() / count;
+    let h1 = half.iter().map(|h| h.1).sum::<f32>() / count;
+    if !(h1 > h0 && g1 > h1 + 0.05 * pitch && g1 <= 1.1 * pitch) {
         return None;
     }
-    let top_centre = (g0 + g1) / 2.0;
-    let bottom_centre = if pitch - g1 >= g0 {
-        (g1 + pitch) / 2.0
-    } else {
-        g0 / 2.0
-    };
+    let (top_centre, bottom_centre) = ((h0 + h1) / 2.0, (h1 + g1) / 2.0);
     let row_top = |r: usize| starts[r / 2] + if r % 2 == 1 { pitch } else { 0.0 };
     Some(Ruler {
         bands: (0..s.code_rows)
