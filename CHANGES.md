@@ -399,3 +399,28 @@ begins, and the plan is now `In implementation`.
   test host of this repository's other tests. No reference drawing used
   that host, so they are unchanged.
 
+
+## 2026-12-06 16:51 EST — the QR drawing plan, step 2: 256 colours
+
+Plan: `docs/design/20261206_01_QR_DRAWING_PLAN.md`, step 2 (decisions 4
+and 5).
+
+- **`Colors::Ansi256`.** A cell whose bottom module is light starts
+  `\x1b[38;5;16;48;5;231m`, and one whose bottom module is dark starts
+  `\x1b[38;5;231;48;5;16m`. Lines still end with `\x1b[0m`, and the
+  glyphs and their order are `Ansi16`'s.
+- **`Colors::detect`.** It takes `TERM`, `COLORTERM` and
+  `TERM_PROGRAM` from the caller and reads no environment itself.
+- **`examples/terminal.rs`.** It is now a thin wrapper over `draw`,
+  with `--colors 16|256|auto`, default `auto`; only the example reads
+  the environment. It needs the `draw` feature. `--border`,
+  `--level` and `--pairing` (reserved test hosts only) stay, with
+  their tests. With `--colors 16` its output matches the reference
+  drawings byte for byte.
+- **Tests.** `tests/draw.rs` gains three tests:
+  - one that strips the SGR sequences from `Ansi16` and `Ansi256`
+    drawings and compares them;
+  - a table test of every `detect` rule, with a case of each that falls
+    back to `Ansi16`;
+  - one that reads the `Ansi256` drawings back through the terminal
+    picture, on light and dark grounds, with and without line spacing.
