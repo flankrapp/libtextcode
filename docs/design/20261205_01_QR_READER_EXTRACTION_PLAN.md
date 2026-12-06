@@ -339,3 +339,66 @@ This amendment adds to decisions 5 and 6:
    with no border only its two-tick check.
 3. **Next is a code format of our own,** in the second plan of this
    repository, as the owner said.
+
+## Amendment — 2026-12-06 12:56 EST: rulers that show the line spacing, and the border found by its pattern
+
+The owner, 2026-12-06, after TermCapture's first run of 24 real
+Terminal.app windows (`out/termcapture/20261206_01_suite/` in the
+TermCapture worktree): "should we change it to a pattern two on, then one
+on one off in sequence? that would allow us to see the line-spacing
+clearly", and "yes" to this amendment. Before that: "if the timing data is
+available that should drive the straightener, not just merging blocks",
+the timing data being the border's alternating blocks.
+
+What the run showed: every window with a dark background read (12 of 12),
+and only 1 of 12 with a light one. Locate (decision 5.1) looks for a bright
+square, and on a light window the code's quiet zone merges with the
+window, so nothing is found. The windows also show a light seam between
+text rows even at line spacing 1.0: Terminal draws the line spacing in the
+window's background, not the cell's.
+
+This amendment replaces the ruler item of decision 6 and item 1 of
+decision 5, and adds to decision 5.2, step 5 and the 12:33 EST amendment:
+
+1. **The side rulers** (replacing decision 6's first item): down the left
+   and right ruler columns the text rows alternate a full block `█` and
+   an upper half block `▀`, starting with `█` on the first row below the
+   top tick row, black foreground on a white background. Read as modules
+   from the top, the rulers run dark, dark, dark, light, repeating every
+   two text rows, and end wherever the code ends.
+   - In a `█` row the whole cell is dark, so a light line in it, or
+     between it and the next row's dark top half, is the terminal's line
+     spacing, and its position and height are measured directly.
+   - In a `▀` row the dark part is the top band, so the share of the row
+     the terminal gives each half (about 0.42 for the top in the
+     2026-12-05 screenshots) is measured directly.
+   The tick rows at the top and the bottom are unchanged: across a row a
+   terminal draws cells edge to edge, so one cell on and one off is right
+   there. The blank line above and below is unchanged.
+2. **Locate** (replacing decision 5.1's bright square as the first
+   method), in this order:
+   1. **the border**, found by its own pattern: runs alternating dark and
+      light at a steady pitch along all four sides, which show on a light
+      or a dark background alike; its four lines are fitted from them;
+   2. **without a border, the finder patterns**: the three 1:1:3:1:1
+      squares, tolerating seams and uneven bands, with the fourth corner
+      fitted, giving the homography and the version estimate;
+   3. **the bright square**, as decision 5.1 describes, as the last resort.
+3. **The grid from the border** (adding to decision 5.2): each pair of
+   text rows gives its pitch, its top band and its seam from the rulers,
+   and each column its position from the ticks. Every module is sampled
+   at the centre of its own band, as measured. Gap repair is not used by
+   the straightener; it stays a pre-pass for rqrr's own detector.
+4. **The old rulers** (`▀` in every row, as in the 6 bordered test images)
+   are still read.
+5. **Whether the border is drawn** (replacing item 1 of the 12:33 EST
+   amendment, which was decided on synthetic images only): decided on
+   real captures. TermCapture captures the same payloads with the new
+   border and without one, in light and dark windows. The owner's rule,
+   "draw the border if it's helping in our test set", decides it, and the
+   result is recorded in a later amendment. Until then no program is told
+   to draw it or not to. Items 2 and 3 of that amendment stand.
+6. **`examples/terminal.rs`** draws the new rulers with `--border`.
+7. **Step 5's Done when**, in addition: every case of a TermCapture run
+   reads, with the new border and without, light and dark, at line
+   spacing 1.0, 1.1 and 1.2; and the 6 bordered test images still read.
