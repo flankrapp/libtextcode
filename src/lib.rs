@@ -7,6 +7,8 @@
 //! socket, starts no thread, reads no clock, sleeps and logs nothing, and
 //! no output of it carries a payload except the decoded bytes it returns.
 
+#[cfg(feature = "draw")]
+pub mod draw;
 mod frame;
 mod luma;
 mod scan;

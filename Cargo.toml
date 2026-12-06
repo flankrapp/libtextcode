@@ -13,6 +13,17 @@ publish = false
 # reads the caller's luma directly. Licence `(MIT OR Apache-2.0) AND ISC`
 # (the ISC part from quirc).
 rqrr = { version = "0.11", default-features = false }
+# Drawing (the `draw` feature only): the QR matrix, without qrcode's image,
+# svg and pic renderers; the PNG's IDAT (zlib), the PNG itself being written
+# in src/draw/png.rs; and base64 for data URLs and inline images.
+qrcode = { version = "0.14", default-features = false, optional = true }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"], optional = true }
+base64 = { version = "0.22", optional = true }
+
+[features]
+# Drawing QR codes as terminal text, PNG, data URLs and inline images
+# (src/draw/). Off by default: a reader-only user builds without it.
+draw = ["dep:qrcode", "dep:miniz_oxide", "dep:base64"]
 
 [dev-dependencies]
 # QR codes rendered for the tests only.
@@ -20,3 +31,9 @@ qrcode = { version = "0.14", default-features = false }
 # Reading the test images in tests/fixtures/ only, and JPEG for the camera
 # simulator (tests/common/camera.rs); the library takes raw luma.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Reading the drawing's PNG back independently (tests/draw.rs).
+png = "0.18"
+
+[[test]]
+name = "draw"
+required-features = ["draw"]

@@ -75,10 +75,14 @@ fn manifest() -> Vec<Entry> {
     entries
 }
 
-/// Every file under `tests/fixtures/`, relative to it.
+/// Every file under `tests/fixtures/`, relative to it, but for `draw/`:
+/// the drawing's reference text (tests/draw.rs), not test images.
 fn files(dir: &Path, base: &Path, out: &mut BTreeSet<String>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
+        if path == base.join("draw") {
+            continue;
+        }
         if path.is_dir() {
             files(&path, base, out);
         } else {

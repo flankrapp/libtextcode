@@ -1,7 +1,7 @@
 ---
 title: Drawing QR codes in libtextcode, sans-IO, with true black and white in terminals
 date: 2026-12-06
-status: Draft
+status: In implementation
 covers:
   - "Moving flankr's qrcodeurl crate (the QR matrix, the terminal drawings
     plain and bordered, PNG, data URLs and inline image escapes) into
@@ -178,3 +178,10 @@ terminals support them.
 The owner, 2026-12-06: "yes, approve the QR drawing plan". The plan is
 approved as written. Its status stays `Draft` until the commit that starts
 step 1, which sets `In implementation` (Rule 1.5).
+
+## Amendment — 2026-12-06 16:50 EST: implementation begins
+
+Implementation starts with step 1, in the commit that adds this
+amendment. The status is now `In implementation`, and the document is
+now immutable: it changes from here only on the owner's explicit
+instruction (Rule 1.5).
