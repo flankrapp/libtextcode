@@ -316,3 +316,26 @@ This amendment replaces decision 7, and the words "and an example,
 
 Step 4's other **Done when** conditions stand. Step 6's **Done when** also
 requires `every_pass_adds_reads` to pass with the photos added.
+
+## Amendment — 2026-12-06 12:33 EST: the calibration border is not drawn
+
+The 21:53 EST amendment left the border's future to be decided after step
+5. The owner's rule, 2026-12-06: "draw the border if it's helping in our
+test set, otherwise we should move on to the native format".
+
+The measurement after step 5 (the ignored test `border_experiment`; the
+evidence is in `out/straightener/20261206_02_border_value/`): the same
+code drawn with and without the border, 3 sizes, 3 to 5 px per cell, top
+bands 0.36 to 0.5, sharp and blurred, turned 0°, ±10° and ±20° (150
+cases). Drawn with the border, 146 read; drawn without it, 150. The border
+read none that the drawing without it missed.
+
+This amendment adds to decisions 5 and 6:
+
+1. **Programs that draw a terminal code draw it without the border,** with
+   the 4-module quiet zone that QR's timing patterns need (decision 5.2).
+2. **The reader for the border stays** (`Pass::Border`, decision 6), as
+   written and tested, for codes already drawn with one. It costs a frame
+   with no border only its two-tick check.
+3. **Next is a code format of our own,** in the second plan of this
+   repository, as the owner said.
