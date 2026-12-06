@@ -424,3 +424,21 @@ and 5).
     back to `Ansi16`;
   - one that reads the `Ansi256` drawings back through the terminal
     picture, on light and dark grounds, with and without line spacing.
+
+## 2026-12-06 17:48 EST — the QR drawing plan, step 3: checked in Terminal.app
+
+Plan: `docs/design/20261206_01_QR_DRAWING_PLAN.md`, step 3.
+TermCapture run `20261206_03_suite` (in the TermCapture worktree's
+`out/termcapture/`): the 26 pairs of `suite.plist`, drawn by
+`examples/terminal.rs --colors 256` through a wrapper script, as the
+suite's commands take no colour flag of their own.
+
+- All 52 read, through `tests/termcapture.rs`.
+- **Light windows (Basic):** the code's white measures 255, as the
+  window's own; it was 229 with SGR 107 in run `20261206_02_suite`. Black
+  is 0.
+- **Dark windows (Pro):** the code's white cell backgrounds measure 217,
+  which is 255 at Pro's own background alpha of 0.85 over the black the
+  capture composites onto; white `▀` glyphs measure 255. With SGR 107
+  they were 195 and 229.
+- `tests/camera.rs` passes, with and without the `draw` feature.
