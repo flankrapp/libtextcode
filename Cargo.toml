@@ -37,3 +37,7 @@ png = "0.18"
 [[test]]
 name = "draw"
 required-features = ["draw"]
+
+[[example]]
+name = "terminal"
+required-features = ["draw"]

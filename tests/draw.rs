@@ -194,7 +194,8 @@ fn terminal_size_and_colours() {
 /// pixels wide and `2 * scale + gap` tall, its glyph's upper and lower
 /// halves `scale` rows each, then `gap` rows of line spacing in the cell's
 /// background. SGR 30 and 97 set the foreground black and white, 40 and 107
-/// the background, and 0 resets them to the theme's `fg` and `bg`.
+/// the background, 38;5 and 48;5 with 16 or 231 the same in 256 colours,
+/// and 0 resets them to the theme's `fg` and `bg`.
 fn terminal_picture(
     text: &str,
     fg: u8,
@@ -220,13 +221,28 @@ fn terminal_picture(
                         }
                         params.push(c);
                     }
-                    for p in params.split(';') {
+                    let mut params = params.split(';');
+                    while let Some(p) = params.next() {
                         match p {
                             "0" | "" => (fore, back) = (fg, bg),
                             "30" => fore = 0,
                             "97" => fore = 255,
                             "40" => back = 0,
                             "107" => back = 255,
+                            // 256 colours: 38;5;n or 48;5;n, n 16 or 231.
+                            "38" | "48" => {
+                                assert_eq!(params.next(), Some("5"));
+                                let value = match params.next() {
+                                    Some("16") => 0,
+                                    Some("231") => 255,
+                                    other => panic!("unexpected colour {other:?}"),
+                                };
+                                if p == "38" {
+                                    fore = value;
+                                } else {
+                                    back = value;
+                                }
+                            }
                             other => panic!("unexpected SGR {other}"),
                         }
                     }
@@ -559,4 +575,126 @@ fn errors_never_show_the_text() {
     assert_eq!(Png::new(0, 4), Err(Error::BadSize));
     assert_eq!(Png::new(33, 4), Err(Error::BadSize));
     assert_eq!(Png::new(8, 17), Err(Error::BadSize));
+}
+
+/// `text` without its SGR sequences.
+fn strip_sgr(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\x1b') {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find('m').expect("an SGR sequence ends with m");
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The SGR sequences of `text`, in order.
+fn sgr_sequences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\x1b') {
+        let end = at + rest[at..].find('m').unwrap() + 1;
+        out.push(&rest[at..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+#[test]
+fn ansi256_differs_from_ansi16_only_in_its_colours() {
+    const LIGHT_BOTTOM: &str = "\x1b[38;5;16;48;5;231m";
+    const DARK_BOTTOM: &str = "\x1b[38;5;231;48;5;16m";
+    for text in [test_host_url(136), test_host_url(184), "x".to_string()] {
+        let qr = Qr::new(&text).unwrap();
+        for (a, b) in [
+            (
+                qr.terminal_black_on_white(Colors::Ansi16),
+                qr.terminal_black_on_white(Colors::Ansi256),
+            ),
+            (
+                qr.terminal_bordered(Colors::Ansi16),
+                qr.terminal_bordered(Colors::Ansi256),
+            ),
+        ] {
+            assert_ne!(a, b);
+            // The same glyphs, lines and order.
+            assert_eq!(strip_sgr(&a), strip_sgr(&b));
+            // The same colour changes in the same places, each mapped.
+            let (sa, sb) = (sgr_sequences(&a), sgr_sequences(&b));
+            assert_eq!(sa.len(), sb.len());
+            for (x, y) in sa.iter().zip(&sb) {
+                let want = match *x {
+                    "\x1b[30;107m" => LIGHT_BOTTOM,
+                    "\x1b[97;40m" => DARK_BOTTOM,
+                    "\x1b[0m" => "\x1b[0m",
+                    other => panic!("unexpected {other:?}"),
+                };
+                assert_eq!(*y, want);
+            }
+        }
+    }
+}
+
+#[test]
+fn colours_detected_from_the_callers_values() {
+    use Colors::{Ansi16, Ansi256};
+    // (TERM, COLORTERM, TERM_PROGRAM) and what each gives.
+    type Case<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, Colors);
+    let cases: [Case; 17] = [
+        // TERM contains 256color or direct.
+        (Some("xterm-256color"), None, None, Ansi256),
+        (Some("screen-256color"), None, None, Ansi256),
+        (Some("xterm-direct"), None, None, Ansi256),
+        (Some("xterm"), None, None, Ansi16),
+        (Some("xterm-color"), None, None, Ansi16),
+        // COLORTERM is truecolor or 24bit.
+        (None, Some("truecolor"), None, Ansi256),
+        (None, Some("24bit"), None, Ansi256),
+        (None, Some("yes"), None, Ansi16),
+        // TERM_PROGRAM is one of five.
+        (None, None, Some("Apple_Terminal"), Ansi256),
+        (None, None, Some("iTerm.app"), Ansi256),
+        (None, None, Some("WezTerm"), Ansi256),
+        (None, None, Some("ghostty"), Ansi256),
+        (None, None, Some("vscode"), Ansi256),
+        (None, None, Some("tmux"), Ansi16),
+        (None, None, Some("apple_terminal"), Ansi16),
+        // Nothing known, or nothing at all.
+        (Some("dumb"), Some(""), Some(""), Ansi16),
+        (None, None, None, Ansi16),
+    ];
+    for (term, colorterm, program, want) in cases {
+        assert_eq!(
+            Colors::detect(term, colorterm, program),
+            want,
+            "{term:?} {colorterm:?} {program:?}"
+        );
+    }
+    assert_eq!(Colors::default(), Ansi16);
+}
+
+#[test]
+fn ansi256_drawings_read_back_on_light_and_dark_grounds() {
+    for text in [test_host_url(136), test_host_url(184), test_host_url(241)] {
+        let qr = Qr::new(&text).unwrap();
+        for drawn in [
+            qr.terminal_bordered(Colors::Ansi256),
+            qr.terminal_black_on_white(Colors::Ansi256),
+        ] {
+            for (fg, bg) in [(0, 255), (230, 30)] {
+                for scale in [2, 4, 8] {
+                    for gap in [0, scale / 2, scale] {
+                        assert_eq!(
+                            read_picture(terminal_picture(&drawn, fg, bg, scale, gap)).as_deref(),
+                            Some(text.as_str()),
+                            "{} characters, theme {fg} on {bg}, scale {scale}, gap {gap}",
+                            text.len()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

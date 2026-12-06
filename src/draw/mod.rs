@@ -41,20 +41,61 @@ const RESET: &str = "\x1b[0m";
 /// The quiet zone inside [`Qr::terminal_bordered`]'s border, in modules.
 const TERMINAL_BORDER_QUIET_ZONE: usize = 2;
 
+/// What [`Colors::Ansi256`] sets for a cell whose bottom module is light:
+/// the 256-colour palette's fixed black (16, #000000) in the foreground and
+/// white (231, #FFFFFF) in the background, which no theme changes.
+const BLACK_ON_WHITE_256: &str = "\x1b[38;5;16;48;5;231m";
+
+/// What [`Colors::Ansi256`] sets for a cell whose bottom module is dark.
+const WHITE_ON_BLACK_256: &str = "\x1b[38;5;231;48;5;16m";
+
 /// Which colours the terminal drawings set for black and white.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Colors {
     /// SGR 30/97 and 40/107: the terminal's own black and bright white.
     #[default]
     Ansi16,
+    /// SGR 38;5;16 / 38;5;231 and 48;5;16 / 48;5;231: #000000 and #FFFFFF.
+    Ansi256,
 }
 
+/// `TERM_PROGRAM` values of terminals known to draw the 256-colour palette.
+const TERM_PROGRAMS_256: [&str; 5] = [
+    "Apple_Terminal",
+    "iTerm.app",
+    "WezTerm",
+    "ghostty",
+    "vscode",
+];
+
 impl Colors {
+    /// From the caller's environment values; it reads none itself.
+    ///
+    /// [`Colors::Ansi256`] when `term` contains `256color` or `direct`,
+    /// `colorterm` is `truecolor` or `24bit`, or `term_program` is
+    /// `Apple_Terminal`, `iTerm.app`, `WezTerm`, `ghostty` or `vscode`;
+    /// [`Colors::Ansi16`] otherwise.
+    pub fn detect(
+        term: Option<&str>,
+        colorterm: Option<&str>,
+        term_program: Option<&str>,
+    ) -> Colors {
+        let term = term.is_some_and(|t| t.contains("256color") || t.contains("direct"));
+        let colorterm = colorterm.is_some_and(|c| c == "truecolor" || c == "24bit");
+        let program = term_program.is_some_and(|p| TERM_PROGRAMS_256.contains(&p));
+        if term || colorterm || program {
+            Colors::Ansi256
+        } else {
+            Colors::Ansi16
+        }
+    }
+
     /// The sequences for a cell whose bottom module is light and one whose
     /// bottom module is dark.
     fn cells(self) -> (&'static str, &'static str) {
         match self {
             Colors::Ansi16 => (BLACK_ON_WHITE, WHITE_ON_BLACK),
+            Colors::Ansi256 => (BLACK_ON_WHITE_256, WHITE_ON_BLACK_256),
         }
     }
 }

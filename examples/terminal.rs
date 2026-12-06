@@ -1,19 +1,19 @@
 //! Prints a QR code to stdout as `flankr pair` draws it, so that test
 //! images can be made by screenshotting a real terminal without a private
-//! address in them.
+//! address in them. A thin wrapper over `libtextcode::draw`, the reference
+//! drawing (docs/design/20261206_01_QR_DRAWING_PLAN.md, decision 5).
 //!
 //! ```text
-//! cargo run --example terminal -- [--border] [--level L|M] <text>
-//! cargo run --example terminal -- [--border] [--level L|M] --pairing <host:port>
+//! cargo run --features draw --example terminal -- [--border] [--level L|M] [--colors 16|256|auto] <text>
+//! cargo run --features draw --example terminal -- [--border] [--level L|M] [--colors 16|256|auto] --pairing <host:port>
 //! ```
 //!
-//! The cells are those of flankr's qrcodeurl 0.1.2,
-//! `Qr::terminal_black_on_white`: two modules per text row, the cell's
-//! background the bottom module and `▀` in the foreground the top one, a
-//! space where they match, a 4-module quiet zone and a reset at each line
-//! end. `--border` draws the calibration border of plan 20261205_01,
-//! decision 6, around it, with the rulers of its 2026-12-06 12:56 EST
-//! amendment.
+//! Without `--border` it prints `Qr::terminal_black_on_white`, with it
+//! `Qr::terminal_bordered`, in the colours `--colors` names: `16` for the
+//! terminal's own black and bright white, `256` for the 256-colour
+//! palette's #000000 and #FFFFFF, and `auto` (the default) for what
+//! `Colors::detect` makes of `TERM`, `COLORTERM` and `TERM_PROGRAM`, which
+//! this example reads and the library does not.
 //!
 //! `--pairing` makes a payload shaped like a pairing URL,
 //! `flankr://<host:port>/pair#flankr1` and base58 of 91 random bytes, the
@@ -25,105 +25,14 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::process::ExitCode;
 
-use qrcode::{Color, EcLevel, QrCode};
+use libtextcode::draw::{Colors, Ecc, Qr};
 
-/// A cell whose bottom module is light: black foreground, bright white
-/// background.
-const BLACK_ON_WHITE: &str = "\x1b[30;107m";
-/// A cell whose bottom module is dark: bright white foreground, black
-/// background.
-const WHITE_ON_BLACK: &str = "\x1b[97;40m";
-/// The end of every line.
-const RESET: &str = "\x1b[0m";
-/// The quiet zone, in modules.
-const QUIET: usize = 4;
-/// The quiet zone inside the calibration border, in modules.
-const BORDER_QUIET: usize = 2;
+const USAGE: &str = "usage: terminal [--border] [--level L|M] [--colors 16|256|auto] \
+                     (<text> | --pairing <host:port>)";
 
-const USAGE: &str = "usage: terminal [--border] [--level L|M] (<text> | --pairing <host:port>)";
-
-/// One cell: its colours and its character.
-type Cell = (&'static str, char);
-
-/// Joins cells into a line, setting the colours only where they change,
-/// with a reset at the end.
-fn line(cells: impl IntoIterator<Item = Cell>) -> String {
-    let mut out = String::new();
-    let mut colours = None;
-    for (sgr, c) in cells {
-        if colours != Some(sgr) {
-            out.push_str(sgr);
-            colours = Some(sgr);
-        }
-        out.push(c);
-    }
-    out.push_str(RESET);
-    out
-}
-
-/// The code's text rows with a quiet zone of `quiet` modules, as
-/// `terminal_black_on_white` draws them.
-fn code_rows(code: &QrCode, quiet: usize) -> Vec<Vec<Cell>> {
-    let n = code.width();
-    let side = n + 2 * quiet;
-    let dark = |x: usize, y: usize| {
-        let inside = (quiet..quiet + n).contains(&x) && (quiet..quiet + n).contains(&y);
-        inside && code[(x - quiet, y - quiet)] == Color::Dark
-    };
-    (0..side)
-        .step_by(2)
-        .map(|y| {
-            (0..side)
-                .map(|x| {
-                    let (top, bottom) = (dark(x, y), dark(x, y + 1));
-                    let sgr = if bottom {
-                        WHITE_ON_BLACK
-                    } else {
-                        BLACK_ON_WHITE
-                    };
-                    (sgr, if top == bottom { ' ' } else { '▀' })
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// The code as `flankr pair` prints it.
-fn plain(code: &QrCode) -> Vec<String> {
-    code_rows(code, QUIET).into_iter().map(line).collect()
-}
-
-/// The code inside decision 6's calibration border: a 2-module quiet zone,
-/// a ruler down each side alternating `█` and `▀` (black on white) by text
-/// row, from `█`, so that it shows the terminal's line spacing and where
-/// it draws the top band (the 12:56 EST amendment); a tick row along the
-/// top and the bottom alternating black and white cells from black at the
-/// first column inside the rulers; and a blank line above and below.
-fn bordered(code: &QrCode) -> Vec<String> {
-    let side = code.width() + 2 * BORDER_QUIET;
-    let ruler =
-        |k: usize| -> Cell { (BLACK_ON_WHITE, if k.is_multiple_of(2) { '█' } else { '▀' }) };
-    let ticks = || {
-        line((0..side + 2).map(|x| {
-            let black = (1..=side).contains(&x) && x % 2 == 1;
-            (
-                if black {
-                    WHITE_ON_BLACK
-                } else {
-                    BLACK_ON_WHITE
-                },
-                ' ',
-            )
-        }))
-    };
-    let mut lines = vec![String::new(), ticks()];
-    for (k, row) in code_rows(code, BORDER_QUIET).into_iter().enumerate() {
-        lines.push(line(std::iter::once(ruler(k)).chain(row).chain([ruler(k)])));
-    }
-    lines.push(ticks());
-    lines.push(String::new());
-    lines
-}
+/// The environment values `--colors auto` decides by: `TERM`, `COLORTERM`
+/// and `TERM_PROGRAM`.
+type Env = (Option<String>, Option<String>, Option<String>);
 
 /// Whether `host` is reserved for tests and documentation (RFC 2606 and
 /// RFC 6761).
@@ -194,17 +103,25 @@ fn pairing(host_port: &str) -> Result<String, String> {
     ))
 }
 
-fn run(args: &[String]) -> Result<Vec<String>, String> {
-    let (mut border, mut level, mut text) = (false, EcLevel::M, None);
+fn run(args: &[String], env: &Env) -> Result<String, String> {
+    let (mut border, mut ecc, mut colors, mut text) = (false, Ecc::M, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--border" => border = true,
             "--level" => {
-                level = match it.next().map(String::as_str) {
-                    Some("L") => EcLevel::L,
-                    Some("M") => EcLevel::M,
+                ecc = match it.next().map(String::as_str) {
+                    Some("L") => Ecc::L,
+                    Some("M") => Ecc::M,
                     other => return Err(format!("--level wants L or M, not {other:?}")),
+                }
+            }
+            "--colors" => {
+                colors = match it.next().map(String::as_str) {
+                    Some("16") => Some(Colors::Ansi16),
+                    Some("256") => Some(Colors::Ansi256),
+                    Some("auto") => None,
+                    other => return Err(format!("--colors wants 16, 256 or auto, not {other:?}")),
                 }
             }
             "--pairing" => {
@@ -221,20 +138,23 @@ fn run(args: &[String]) -> Result<Vec<String>, String> {
         }
     }
     let text = text.ok_or("give a text, or --pairing <host:port>")?;
-    let code = QrCode::with_error_correction_level(text.as_bytes(), level)
-        .map_err(|e| format!("cannot encode: {e:?}"))?;
+    let colors = colors
+        .unwrap_or_else(|| Colors::detect(env.0.as_deref(), env.1.as_deref(), env.2.as_deref()));
+    let qr = Qr::with_ecc(&text, ecc).map_err(|e| format!("cannot encode: {e}"))?;
     Ok(if border {
-        bordered(&code)
+        qr.terminal_bordered(colors)
     } else {
-        plain(&code)
+        qr.terminal_black_on_white(colors)
     })
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
+    let var = |name: &str| std::env::var(name).ok();
+    let env = (var("TERM"), var("COLORTERM"), var("TERM_PROGRAM"));
+    match run(&args, &env) {
+        Ok(text) => {
+            println!("{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -249,6 +169,19 @@ mod tests {
     use super::*;
     use libtextcode::{Luma, Pass, ScanOptions, Scanner};
 
+    /// Light-bottom and dark-bottom cells' sequences, in 16 and 256
+    /// colours, and the reset.
+    const BLACK_ON_WHITE: [&str; 2] = ["\x1b[30;107m", "\x1b[38;5;16;48;5;231m"];
+    const WHITE_ON_BLACK: [&str; 2] = ["\x1b[97;40m", "\x1b[38;5;231;48;5;16m"];
+    const RESET: &str = "\x1b[0m";
+
+    /// No environment: `auto` gives 16 colours.
+    const NO_ENV: Env = (None, None, None);
+
+    fn lines(text: &str) -> Vec<String> {
+        text.split('\n').map(str::to_string).collect()
+    }
+
     /// The printed lines as a terminal shows them: each cell 4 pixels
     /// wide and 8 tall, `▀` covering the top 0.42, on a dark terminal.
     fn shown(lines: &[String]) -> (usize, usize, Vec<u8>) {
@@ -259,9 +192,10 @@ mod tests {
                 let mut bg_dark = false;
                 let mut rest = l.as_str();
                 while let Some(c) = rest.chars().next() {
-                    if let Some(r) = rest.strip_prefix(BLACK_ON_WHITE) {
+                    let prefix = |set: [&str; 2]| set.iter().find_map(|p| rest.strip_prefix(p));
+                    if let Some(r) = prefix(BLACK_ON_WHITE) {
                         (bg_dark, rest) = (false, r);
-                    } else if let Some(r) = rest.strip_prefix(WHITE_ON_BLACK) {
+                    } else if let Some(r) = prefix(WHITE_ON_BLACK) {
                         (bg_dark, rest) = (true, r);
                     } else if let Some(r) = rest.strip_prefix(RESET) {
                         rest = r;
@@ -281,7 +215,7 @@ mod tests {
             })
             .collect();
         let (cw, ch) = (4, 8);
-        let width = rows.iter().map(Vec::len).max().unwrap() * cw + 2 * 40;
+        let width = rows.iter().map(Vec::len).max().unwrap().max(1) * cw + 2 * 40;
         let height = rows.len() * ch + 2 * 40;
         let mut data = vec![25u8; width * height];
         for (r, cells) in rows.iter().enumerate() {
@@ -313,19 +247,52 @@ mod tests {
     fn a_pairing_payload_reads_back_with_the_border_and_without() {
         let text = pairing("pair.example.invalid:443").unwrap();
         assert!(text.len() >= 160, "{}", text.len());
-        let code = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).unwrap();
-        assert_eq!(read(&plain(&code)).0, text.as_bytes());
-        // Drawn clean, plain rqrr may read either before the straightener.
-        let (bytes, pass) = read(&bordered(&code));
-        assert_eq!(bytes, text.as_bytes());
-        assert!([Pass::Plain, Pass::Border].contains(&pass), "{pass:?}");
+        for colors in ["16", "256"] {
+            let args = |border: bool| {
+                let mut a = vec!["--colors".to_string(), colors.to_string(), text.clone()];
+                if border {
+                    a.insert(0, "--border".into());
+                }
+                a
+            };
+            let plain = run(&args(false), &NO_ENV).unwrap();
+            assert_eq!(read(&lines(&plain)).0, text.as_bytes());
+            // Drawn clean, plain rqrr may read either before the straightener.
+            let (bytes, pass) = read(&lines(&run(&args(true), &NO_ENV).unwrap()));
+            assert_eq!(bytes, text.as_bytes());
+            assert!([Pass::Plain, Pass::Border].contains(&pass), "{pass:?}");
+        }
+    }
+
+    #[test]
+    fn colours_by_flag_and_by_environment() {
+        let text = "flankr://pair.example.invalid:443/pair#colours".to_string();
+        let qr = Qr::new(&text).unwrap();
+        let with = |args: &[&str], env: &Env| {
+            let mut a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            a.push(text.clone());
+            run(&a, env).unwrap()
+        };
+        let apple: Env = (None, None, Some("Apple_Terminal".into()));
+        let ansi16 = qr.terminal_black_on_white(Colors::Ansi16);
+        let ansi256 = qr.terminal_black_on_white(Colors::Ansi256);
+        assert_eq!(with(&[], &NO_ENV), ansi16);
+        assert_eq!(with(&[], &apple), ansi256);
+        assert_eq!(with(&["--colors", "auto"], &apple), ansi256);
+        assert_eq!(with(&["--colors", "16"], &apple), ansi16);
+        assert_eq!(with(&["--colors", "256"], &NO_ENV), ansi256);
+        assert_eq!(
+            with(&["--border", "--colors", "256"], &NO_ENV),
+            qr.terminal_bordered(Colors::Ansi256)
+        );
+        assert!(run(&["--colors".into(), "8".into(), text.clone()], &NO_ENV).is_err());
     }
 
     #[test]
     fn the_border_is_decision_6s_layout() {
-        let code = QrCode::new(b"flankr://pair.example.invalid:443/pair#border").unwrap();
-        let side = code.width() + 2 * BORDER_QUIET;
-        let lines = bordered(&code);
+        let qr = Qr::new("flankr://pair.example.invalid:443/pair#border").unwrap();
+        let side = qr.modules() + 4;
+        let lines = lines(&qr.terminal_bordered(Colors::Ansi16));
         let rows = side.div_ceil(2);
         assert_eq!(lines.len(), rows + 4);
         assert!(lines[0].is_empty() && lines[rows + 3].is_empty());
