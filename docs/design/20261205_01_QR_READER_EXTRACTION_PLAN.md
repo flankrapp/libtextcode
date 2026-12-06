@@ -286,3 +286,33 @@ Implementation has started with step 1, the crate (`Cargo.toml`, `Luma`,
 amendment. The status is now `In implementation`, and this document is
 immutable: it changes only on the owner's explicit instruction (Rule 1.5).
 Departures are recorded in `CHANGES.md`, naming this plan and the step.
+
+## Amendment — 2026-12-06 11:57 EST: each pass must improve the odds, in place of a time limit
+
+The owner, 2026-12-05: "the fixed limit isn't that important if the rounds
+actually improve the odds or getting a valid code", then "yes" to this
+amendment. At step 4 a frame with no code took up to 22.6 ms through every
+pass on the Mac mini, against decision 7's 15. About 20 ms of that is the
+passes moved unchanged from libmobile 0.5.7; the straightener adds at most
+1.8 ms.
+
+This amendment replaces decision 7, and the words "and an example,
+`examples/bench.rs`, prints a time per frame within decision 7" in step
+4's **Done when**:
+
+1. **No fixed time limit.** `examples/bench.rs` records each pass's time
+   per frame as evidence (Rule 3.5), not as a check. The S23's 40 ms
+   budget per frame stays libmobile's to manage.
+2. **Each pass must improve the odds.** Over every test image, the
+   screenshots now and the camera photos of step 6 when they are added,
+   each pass in the order must read at least one code that no earlier pass
+   reads. Synthetic images count for what they stand for: a light-on-dark
+   code for the inverted pass, an ordinary printed code for the plain
+   pass. A pass that adds no read is turned off by default in
+   `ScanOptions`, and a caller can still turn it on.
+3. **The test.** `every_pass_adds_reads` runs the images through the passes
+   in order and asserts each pass's added reads. Each change to the passes,
+   or to the images, records the resulting table in `CHANGES.md`.
+
+Step 4's other **Done when** conditions stand. Step 6's **Done when** also
+requires `every_pass_adds_reads` to pass with the photos added.
