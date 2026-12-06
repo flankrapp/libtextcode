@@ -332,3 +332,32 @@ Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, steps 4 and
 | Straightener, from the timing patterns | 40 (38, and the two plain captures) |
 
 This replaces the 12:30 EST table.
+
+
+## 2026-12-06 14:27 EST — the QR reader extraction plan, decision 8: TermCapture for terminal test images
+
+Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, decision 8
+(test images) and the amendment on rulers that show the line spacing, item 5.
+This adds a tool. It changes neither the crate nor the plan.
+
+- **`tools/termcapture/`** is a small macOS app in Swift. It opens
+  Terminal.app windows from `.terminal` settings files with exact fonts,
+  sizes, line and character spacing, columns and rows. It runs
+  `examples/terminal.rs` in each window without a shell, then captures the
+  window with ScreenCaptureKit as an 8-bit greyscale PNG carrying only
+  `IHDR`, `IDAT` and `IEND`. Light windows take the colours of Terminal's
+  Basic profile and dark windows Pro's, read from Terminal's preferences.
+  After a run it deletes the profiles Terminal added for its settings
+  files.
+- **The suite,** `suite.plist`, is 26 pairs, 52 windows in all. Each pair
+  is the same case with `--border` and without. It covers Menlo and SF Mono
+  at 11 pt (line spacing 1.0, 1.1 and 1.2) and 13 pt (1.0 and 1.2), light
+  and dark, plus Menlo 16 at 1.0 light and SF Mono 16 at 1.2 dark. All of
+  those use a 171-character pairing-shaped payload on
+  `pair.example.invalid`. A short payload is added at 11 pt and 1.0. Both
+  payloads are fixed text, because `--pairing` is random.
+- **The first paired run,** `out/termcapture/20261206_02_suite`, read in
+  all 52 windows with the reader at 439498e. It stays under the gitignored
+  `out/`, with its manifest and a `LOG.md` entry (Rule 3.5). Captures
+  become fixtures only after the owner's privacy review, cropped and
+  re-encoded as decision 8's amendment says.
