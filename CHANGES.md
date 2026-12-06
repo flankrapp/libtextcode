@@ -442,3 +442,21 @@ suite's commands take no colour flag of their own.
   capture composites onto; white `▀` glyphs measure 255. With SGR 107
   they were 195 and 229.
 - `tests/camera.rs` passes, with and without the `draw` feature.
+
+## 2026-12-06 17:55 EST — the QR reader extraction plan, step 7 before step 6: 0.1.0, and the S23 in place of the photos
+
+Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, steps 6 to 8;
+and `docs/design/20261206_01_QR_DRAWING_PLAN.md`, step 4.
+
+A departure, on the owner's instruction, 2026-12-06: "if it passed the
+simulated camera let's merge it and test it on the s23". Step 6 (12 camera
+photos) is not done before the release. The camera simulator of
+`tests/camera.rs` and `camera_sweep` stands for it in the meantime, and
+step 8's check on the S23 is the first test with a real camera. Step 6
+stays open; its photos are taken when the owner chooses, and a failure
+there is recorded here.
+
+- **0.1.0** is tagged `v0.1.0`. It carries the reader and the drawing
+  plan's steps 1 to 3 (its step 4). The README has usage for both.
+- Step 7's **Done when** (a crate outside the repository depends on it by
+  tag and reads a fixture) is met by libmobile at step 8.
