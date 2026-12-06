@@ -1,0 +1,19 @@
+[package]
+name = "libtextcode"
+version = "0.0.0"
+edition = "2024"
+description = "Reads QR codes from raw 8-bit luma, including codes drawn as text in a terminal and photographed off a screen; sans-IO"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/tmzt/libtextcode"
+publish = false
+
+[dependencies]
+# QR detection and decoding. Without `img`, so no `image` dependency: it
+# reads the caller's luma directly. Licence `(MIT OR Apache-2.0) AND ISC`
+# (the ISC part from quirc).
+rqrr = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+# QR codes rendered for the tests only.
+qrcode = { version = "0.14", default-features = false }

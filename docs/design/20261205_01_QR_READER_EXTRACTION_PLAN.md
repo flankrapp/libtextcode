@@ -1,7 +1,7 @@
 ---
 title: The QR reader as libtextcode, sans-IO, with a straightener for codes drawn in a terminal
 date: 2026-12-05
-status: Draft
+status: In implementation
 covers:
   - "Moving libmobile's QR reader (`src/camera/qr/scan.rs`: frames,
     decoders, gap repair, inverted and halved passes, measures) into a new
@@ -278,3 +278,11 @@ It adds to decision 8 and step 6. A camera photo goes into
   `out/`, with the same file names.
 
 The screenshots of decision 8 follow the same rules.
+
+## Amendment — 2026-12-05 21:57 EST: implementation begins
+
+Implementation has started with step 1, the crate (`Cargo.toml`, `Luma`,
+`FrameError` and the frame operations), in the commit that carries this
+amendment. The status is now `In implementation`, and this document is
+immutable: it changes only on the owner's explicit instruction (Rule 1.5).
+Departures are recorded in `CHANGES.md`, naming this plan and the step.
