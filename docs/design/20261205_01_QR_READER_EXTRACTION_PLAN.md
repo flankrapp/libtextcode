@@ -402,3 +402,34 @@ decision 5, and adds to decision 5.2, step 5 and the 12:33 EST amendment:
 7. **Step 5's Done when**, in addition: every case of a TermCapture run
    reads, with the new border and without, light and dark, at line
    spacing 1.0, 1.1 and 1.2; and the 6 bordered test images still read.
+
+## Amendment — 2026-12-06 16:05 EST: the border with mixed rulers is drawn
+
+The owner, 2026-12-06: "yes, draw the mixed border", after the camera
+sweep below. This records the decision item 5 of the 12:56 EST amendment
+left to real captures, and replaces item 1 of the 12:33 EST amendment.
+
+The evidence:
+- **TermCapture's paired run** (`out/termcapture/20261206_02_suite` in the
+  TermCapture worktree): 26 pairs in real Terminal.app windows, the same
+  case with the `█`/`▀` border and without, light and dark, Menlo and SF
+  Mono at 11 to 16 pt, line spacing 1.0 to 1.2. Seen straight on, all 52
+  read, so the border made no difference.
+- **The camera sweep** (`out/camera_sim/20261206_03_geometry_sweep_final/`):
+  those 52 captures seen from 8008 camera positions (angle, roll, skew,
+  keystone, distance, placement). Of the pairs where only one side read,
+  223 read only with the border and 129 only without. The border wins
+  most where the code is small and seen off axis: at 30° with the code
+  15 % of the frame wide, 20 to 1.
+
+Decided:
+1. **Programs that draw a terminal code for a camera draw the calibration
+   border** of decision 6 with the side rulers of the 12:56 EST amendment
+   (`█` and `▀` alternating, `█` first), the tick rows above and below,
+   and a blank line beyond each. `examples/terminal.rs --border` is the
+   reference drawing.
+2. **The quiet zone inside the border stays at 2 modules**, as decision 6
+   and the reference drawing have it.
+3. Items 2 and 3 of the 12:33 EST amendment stand: the reader still reads
+   codes without a border, and a code format of our own is the second plan
+   of this repository.
