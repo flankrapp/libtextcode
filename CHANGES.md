@@ -293,3 +293,42 @@ last pushed commit, as fewer commits (the plan's amendments, steps 3 to 5,
 the terminal example, the README), so that no commit holds that address.
 The addenda above describe the work as it now stands; earlier tables are
 left as written and the 12:30 EST one replaces them.
+
+## 2026-12-06 13:06 EST — the QR reader extraction plan: locate order and the new rulers
+
+Plan: `docs/design/20261205_01_QR_READER_EXTRACTION_PLAN.md`, steps 4 and
+5, as amended at 2026-12-06 12:56 EST. Routine work under that amendment.
+
+- The straightener locates a code in the amendment's order: the border
+  by its tick rows (`src/straighten/ticks.rs`, rows and columns of a
+  thresholded frame); without a border, the code's finder patterns
+  (`src/straighten/finder.rs`, 1:1:3:1:1 with seams of up to 3 px
+  merged, the fourth corner completing the parallelogram), whose grid
+  comes from the timing patterns; and the bright area last. `Pass` is
+  unchanged: the finder route reports `Pass::Timing`.
+- The timing reader places each text row's bottom module from where the
+  rows begin (the top-left finder's run down the timing column) rather
+  than one dash height below the top band, because Terminal.app draws the
+  half block's glyph inside the row, not at its top.
+- The border reader reads the new rulers, `█` and `▀` alternating from
+  `█`: each pair of rows gives its start and pitch, the `▀` rows where
+  the top band lies, and each module is sampled at its own band's centre.
+  The first rulers, `▀` in every row, are still read.
+- `examples/terminal.rs --border` draws the new rulers.
+- `tests/termcapture.rs` reads a TermCapture run named by
+  `TERMCAPTURE_RUN` (skipped when unset). Three captures of that run, two
+  light windows and one dark, are test images under
+  `tests/fixtures/termcapture/`, cropped to the window's text area.
+
+`every_pass_adds_reads` over the same frames and the three captures:
+
+| Pass, in order | Reads it adds |
+| --- | --- |
+| Gap-repaired | 2 |
+| Plain | 4 |
+| Inverted | 2 |
+| Halved | 2 |
+| Straightener, from the border | 23 (22, and the bordered capture) |
+| Straightener, from the timing patterns | 40 (38, and the two plain captures) |
+
+This replaces the 12:30 EST table.
