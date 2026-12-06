@@ -11,6 +11,23 @@ no thread, reads no clock and logs nothing.
 
 MIT OR Apache-2.0, at your option (`LICENSE-MIT`, `LICENSE-APACHE`).
 
+## Tools
+
+`examples/terminal.rs` prints a QR code to the terminal the way
+`flankr pair` draws it: half blocks, two modules per text row, black on
+white. Screenshot it to make test images.
+
+```sh
+cargo run --example terminal -- "some test text"
+cargo run --example terminal -- --border --level L "some test text"
+cargo run --example terminal -- --pairing pair.example.invalid:443
+```
+
+`--border` adds the calibration border. `--pairing` makes a payload the
+length of a real pairing URL. It accepts only hosts reserved for tests:
+names ending `.invalid`, `.test` or `.example`, or `example.com`,
+`example.net` and `example.org`.
+
 ## Architectural decisions
 
 | Document | Date | Status | Decision |
