@@ -15,8 +15,10 @@
 //!    the bits to rqrr's decoder, without its finder detection.
 
 mod border;
+mod finder;
 mod geometry;
 mod locate;
+mod ticks;
 mod timing;
 
 use crate::luma::Luma;
@@ -61,9 +63,37 @@ fn decode(grey: &[u8], n: usize, per_band: bool) -> Option<(Vec<u8>, u8)> {
     (meta.version.0 == (n - 17) / 4).then_some((bytes, meta.version.0 as u8))
 }
 
-/// Reads a terminal-drawn code: from its calibration border at any
-/// quarter turn and version, and failing that from its timing patterns.
+/// Reads a terminal-drawn code, finding it by its own structure first:
+///
+/// 1. a calibration border found by its tick rows, its grid from the
+///    ticks and rulers;
+/// 2. a code found by its finder patterns, its grid from QR's timing
+///    patterns;
+/// 3. as a last resort, the largest bright, roughly square area, read
+///    from a border and then from the timing patterns, at each quarter
+///    turn and version.
 pub(crate) fn straighten(frame: &Luma<'_>) -> Option<Straightened> {
+    let binary = geometry::Binary::of(frame);
+    let from_ticks = || {
+        ticks::candidates(&binary)
+            .into_iter()
+            .find_map(|(quad, n)| {
+                (0..4).find_map(|turn| read_border(frame, &turned(&quad, turn), n))
+            })
+    };
+    let from_finders = || {
+        finder::candidates(&binary)
+            .into_iter()
+            .find_map(|(quad, n)| read_timing(frame, &quad, n))
+    };
+    from_ticks()
+        .or_else(from_finders)
+        .or_else(|| from_bright_area(frame))
+}
+
+/// The last resort: the largest bright area, read from a border at any
+/// quarter turn and version, and failing that from its timing patterns.
+fn from_bright_area(frame: &Luma<'_>) -> Option<Straightened> {
     let quad = locate::locate(frame)?;
     let turns = || (0..4).map(|turn| turned(&quad, turn));
     turns()
@@ -127,24 +157,44 @@ fn read_timing(frame: &Luma<'_>, q: &[(f32, f32); 4], n: usize) -> Option<Straig
     first_decoded(grids, n, Grid::Timing, |h| timing::code_corners(h, n))
 }
 
-/// Every quarter turn and side that reads, not only the first: the version
-/// check's test.
+/// Every reading of every route, not only the first: the version check's
+/// test. The border found by its ticks, at each quarter turn, the finder
+/// patterns (counted as turn 0: they give the code's own orientation),
+/// and the bright area at each quarter turn and side. Readings that agree
+/// in bytes, size and grid are counted once.
 #[cfg(test)]
 fn every_reading(frame: &Luma<'_>) -> Vec<(usize, Straightened)> {
-    let Some(quad) = locate::locate(frame) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for turn in 0..4 {
-        let q = turned(&quad, turn);
-        for n in border::candidates(&q) {
-            out.extend(read_border(frame, &q, n).map(|s| (turn, s)));
-        }
-        for n in timing::candidates(&q) {
-            out.extend(read_timing(frame, &q, n).map(|s| (turn, s)));
+    let binary = geometry::Binary::of(frame);
+    let mut out: Vec<(usize, Straightened)> = Vec::new();
+    for (quad, n) in ticks::candidates(&binary) {
+        for turn in 0..4 {
+            out.extend(read_border(frame, &turned(&quad, turn), n).map(|s| (turn, s)));
         }
     }
-    out
+    for (quad, n) in finder::candidates(&binary) {
+        out.extend(read_timing(frame, &quad, n).map(|s| (0, s)));
+    }
+    if let Some(quad) = locate::locate(frame) {
+        for turn in 0..4 {
+            let q = turned(&quad, turn);
+            for n in border::candidates(&q) {
+                out.extend(read_border(frame, &q, n).map(|s| (turn, s)));
+            }
+            for n in timing::candidates(&q) {
+                out.extend(read_timing(frame, &q, n).map(|s| (turn, s)));
+            }
+        }
+    }
+    let mut unique: Vec<(usize, Straightened)> = Vec::new();
+    for (turn, s) in out {
+        let same = |(_, u): &(usize, Straightened)| {
+            u.bytes == s.bytes && u.modules == s.modules && u.grid == s.grid
+        };
+        if !unique.iter().any(same) {
+            unique.push((turn, s));
+        }
+    }
+    unique
 }
 
 /// Every quarter turn and side whose timing patterns pass the checks, for
@@ -232,22 +282,43 @@ pub(crate) mod tests {
                 assert_eq!(got.modules as usize, n);
                 assert_eq!(timing_matches(&frame), [(0, n)], "{} chars", payload.len());
                 let readings = every_reading(&frame);
-                assert_eq!(readings.len(), 1);
+                assert_eq!(
+                    readings.len(),
+                    1,
+                    "{} chars, {module} px, top {top}",
+                    payload.len()
+                );
                 assert_eq!((readings[0].0, readings[0].1.modules as usize), (0, n));
             }
         }
     }
 
     /// A frame `w × h` of terminal background (`bg`) with `payload` drawn
-    /// inside the calibration border of decision 6: a 2-module white quiet
-    /// zone, a ruler of `▀` on each side and a tick row above and below,
-    /// `module` pixels per cell across, text rows `2 × module` tall, each
-    /// row's top band `top` of its height. Its top-left at `at`. Returns the
-    /// frame and the code's modules per side.
+    /// inside the calibration border of decision 6, with its first rulers
+    /// (`▀` in every row): a 2-module white quiet zone, `module` pixels
+    /// per cell across, text rows `2 × module` tall, each row's top band
+    /// `top` of its height. Its top-left at `at`. Returns the frame and
+    /// the code's modules per side.
     pub(crate) fn bordered_code(
         payload: &str,
         module: usize,
         top: f32,
+        size: (usize, usize),
+        at: (usize, usize),
+        bg: u8,
+    ) -> (Vec<u8>, usize) {
+        bordered_code_with(payload, module, (0.0, top), false, size, at, bg)
+    }
+
+    /// As [`bordered_code`], with the half block's glyph drawn over
+    /// `glyph` (from, to) of each row, as a terminal may place it, the
+    /// rest of the row in the cell's background (the bottom module), and,
+    /// when `new_rulers`, rulers alternating `█` and `▀` from `█`.
+    pub(crate) fn bordered_code_with(
+        payload: &str,
+        module: usize,
+        glyph: (f32, f32),
+        new_rulers: bool,
         (w, h): (usize, usize),
         at: (usize, usize),
         bg: u8,
@@ -262,19 +333,27 @@ pub(crate) mod tests {
         let mut data = vec![bg; w * h];
         for y in 0..rows * pitch {
             let row = y / pitch;
-            let band = ((y % pitch) as f32 >= top * pitch as f32) as usize;
+            let f = (y % pitch) as f32 / pitch as f32;
+            let in_glyph = f >= glyph.0 && f < glyph.1;
             for x in 0..cols * module {
                 let cell = x / module;
-                let dark = if row == 0 || row == rows - 1 {
-                    cell % 2 == 1 && cell <= side
+                // The cell's two modules, top and bottom.
+                let (top_dark, bottom_dark) = if row == 0 || row == rows - 1 {
+                    let tick = cell % 2 == 1 && cell <= side;
+                    (tick, tick)
                 } else if cell == 0 || cell == cols - 1 {
-                    band == 0
+                    let full = new_rulers && (row - 1).is_multiple_of(2);
+                    (true, full)
                 } else {
-                    let (mx, my) = (cell - 1, 2 * (row - 1) + band);
-                    (2..2 + n).contains(&mx)
-                        && (2..2 + n).contains(&my)
-                        && colors[(my - 2) * n + (mx - 2)] == qrcode::Color::Dark
+                    let (mx, my) = (cell - 1, 2 * (row - 1));
+                    let dark = |my: usize| {
+                        (2..2 + n).contains(&mx)
+                            && (2..2 + n).contains(&my)
+                            && colors[(my - 2) * n + (mx - 2)] == qrcode::Color::Dark
+                    };
+                    (dark(my), dark(my + 1))
                 };
+                let dark = if in_glyph { top_dark } else { bottom_dark };
                 let (fx, fy) = (at.0 + x, at.1 + y);
                 if fx < w && fy < h {
                     data[fy * w + fx] = if dark { 15 } else { 235 };
@@ -282,6 +361,33 @@ pub(crate) mod tests {
             }
         }
         (data, n)
+    }
+
+    #[test]
+    fn reads_the_new_rulers_wherever_the_glyph_sits() {
+        let payloads = [
+            "flankr://pair.example.invalid:443/pair#rulers",
+            "flankr://pair.example.invalid:443/pair#flankr1fv5qJixMbtxzPRpG2WhuL4WYiMwhhAoSznsZvnkLSEEwB5mJ9RkiPa1X2ohFCeJ",
+        ];
+        for payload in payloads {
+            for module in [3, 4, 6] {
+                for glyph in [(0.0, 0.42), (0.33, 0.67), (0.1, 0.5), (0.0, 0.5)] {
+                    for bg in [25, 235] {
+                        let (w, h) = (700, 700);
+                        let (data, n) =
+                            bordered_code_with(payload, module, glyph, true, (w, h), (31, 17), bg);
+                        let frame = Luma::new(w, h, w, &data).unwrap();
+                        let how = format!(
+                            "{} chars, {module} px, glyph {glyph:?}, bg {bg}",
+                            payload.len()
+                        );
+                        let got = straighten(&frame).unwrap_or_else(|| panic!("{how}"));
+                        assert_eq!(got.bytes, payload.as_bytes(), "{how}");
+                        assert_eq!((got.modules as usize, got.grid), (n, Grid::Border), "{how}");
+                    }
+                }
+            }
+        }
     }
 
     /// `data` (`w × h`) turned a quarter turn clockwise.
@@ -599,6 +705,50 @@ pub(crate) mod tests {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Terminal.app's rows as the timing patterns measure them, on each
+/// borderless case of a TermCapture run: an experiment, run with
+/// `TERMCAPTURE_RUN=<run> cargo test row_geometry -- --ignored --nocapture`.
+#[cfg(test)]
+#[test]
+#[ignore = "an experiment over a local TermCapture run"]
+fn row_geometry_of_termcapture_cases() {
+    let Some(run) = std::env::var_os("TERMCAPTURE_RUN") else {
+        return;
+    };
+    let run = std::path::PathBuf::from(run);
+    let mut names: Vec<_> = std::fs::read_dir(&run)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "png"))
+        .filter(|p| p.to_str().unwrap().contains("-plain-"))
+        .collect();
+    names.sort();
+    println!("case | pitch px | glyph in row (from its top) | glyph share");
+    for path in names {
+        let image = image::open(&path).unwrap().to_luma8();
+        let (w, h) = (image.width() as usize, image.height() as usize);
+        let frame = Luma::new(w, h, w, image.as_raw()).unwrap();
+        let binary = geometry::Binary::of(&frame);
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let found = finder::candidates(&binary)
+            .into_iter()
+            .find_map(|(quad, n)| {
+                let hh = timing::coarse(&quad, n)?;
+                let t = timing::measure(&frame, &hh, n)?;
+                let h2 = timing::refit(&quad, &hh, &t)?;
+                let t2 = timing::measure(&frame, &h2, n)?;
+                Some((t2.pitch_px(&h2), t2.glyph_in_row()))
+            });
+        match found {
+            Some((pitch, Some((a, b)))) => {
+                println!("{name} | {pitch:.2} | {a:.2} to {b:.2} | {:.2}", b - a)
+            }
+            Some((pitch, None)) => println!("{name} | {pitch:.2} | - | -"),
+            None => println!("{name} | not measured"),
         }
     }
 }

@@ -43,6 +43,11 @@ pub(crate) struct Timing {
     tick_v: f32,
     /// The dashes' mean centre within their rows (0 the row's top).
     phase: f32,
+    /// How far below its text row's top each dash's centre lies, in rows:
+    /// the rows' tops counted from the top-left finder's top down the
+    /// timing column (its text rows 2 to 4 are dark edge to edge) at the
+    /// dashes' pitch. `None` when that did not show.
+    lead: Option<f32>,
 }
 
 /// Modules per side and text rows per side, quiet zone included.
@@ -186,11 +191,21 @@ pub(crate) fn measure(frame: &Luma<'_>, h: &Homography, n: usize) -> Option<Timi
     let (s, rows) = sides(n);
     let want = (n - 15) / 2;
     let (vt, step) = profile(frame, h, true, TIMING_U, (0.25, rows - 0.25), 0.4);
-    let dashes: Vec<Span> = dark_runs(&vt, 0.25, step)
+    let column = dark_runs(&vt, 0.25, step);
+    // The finder down the timing column: text rows 2 to 4 at least.
+    let finder_top = QUIET as f32 / 2.0;
+    let finder_start = column
+        .iter()
+        .find(|&&(a, b)| b - a > 2.5 && (a - finder_top).abs() < 0.75)
+        .map(|&(a, _)| a);
+    let dashes: Vec<Span> = column
         .into_iter()
         .filter(|&(a, b)| {
             let c = (a + b) / 2.0;
-            b - a < 0.8 && c > TIMING_ROW + 0.6 && c < (n as f32 - 3.0) / 2.0
+            // From text row 6: row 5's dash belongs to the finder, and
+            // shows apart from it only where a light seam cuts it off,
+            // with its centre up to 0.85 of the way down its row.
+            b - a < 0.8 && c > TIMING_ROW + 0.85 && c < (n as f32 - 3.0) / 2.0
         })
         .collect();
     if dashes.len() != want || !even(&dashes, 1.0) {
@@ -202,6 +217,22 @@ pub(crate) fn measure(frame: &Luma<'_>, h: &Homography, n: usize) -> Option<Timi
         .map(|(k, &(a, b))| (a + b) / 2.0 - (TIMING_ROW + 1.0 + k as f32))
         .sum::<f32>()
         / want as f32;
+    let centre = |&(a, b): &Span| (a + b) / 2.0;
+    let pitch = (centre(&dashes[want - 1]) - centre(&dashes[0])) / (want - 1).max(1) as f32;
+    let half = dashes.iter().map(|&(a, b)| b - a).sum::<f32>() / (2.0 * want as f32);
+    let lead = finder_start
+        .map(|top| {
+            dashes
+                .iter()
+                .enumerate()
+                .map(|(k, d)| {
+                    let row = (TIMING_ROW as usize + 1 + k) as f32 - finder_top;
+                    centre(d) - (top + row * pitch)
+                })
+                .sum::<f32>()
+                / want as f32
+        })
+        .filter(|&lead| lead >= half - 0.15 && lead <= 1.0 - half + 0.15);
     // The top band is thin (about 0.4 of a row): try small offsets.
     let first = (QUIET + 8) as f32;
     let last = (s - QUIET - 7) as f32;
@@ -222,6 +253,7 @@ pub(crate) fn measure(frame: &Luma<'_>, h: &Homography, n: usize) -> Option<Timi
                 ticks,
                 tick_v,
                 phase,
+                lead,
             });
         }
     }
@@ -273,8 +305,8 @@ fn fill_linear(v: &mut [f32]) {
 
 /// The code's modules sampled where the timing patterns put them, row by
 /// row, `n × n` grey levels: each column on its tick or between two, each
-/// text row's top band on its dash and its bottom band one dash height
-/// lower.
+/// text row's top band on its dash and its bottom band in the rest of
+/// its row, outside the dash.
 pub(crate) fn sample_modules(frame: &Luma<'_>, h: &Homography, t: &Timing) -> Vec<u8> {
     let (s, rows) = sides(t.n);
     let mut cu = vec![f32::NAN; s];
@@ -286,18 +318,45 @@ pub(crate) fn sample_modules(frame: &Luma<'_>, h: &Homography, t: &Timing) -> Ve
     }
     fill_linear(&mut cu);
     let mut rv = vec![f32::NAN; rows as usize];
-    let mut dash_h = 0.0;
     for (k, &(a, b)) in t.dashes.iter().enumerate() {
         rv[TIMING_ROW as usize + 1 + k] = (a + b) / 2.0;
-        dash_h += (b - a) / t.dashes.len() as f32;
     }
     fill_linear(&mut rv);
-    let off = dash_h.clamp(0.3, 0.5);
+    // A dash is the top module, drawn as the half block's glyph; the rest
+    // of its row is the cell's background, the bottom module. Where the
+    // rows begin is known (`lead`), the bottom module is sampled in
+    // the middle of the larger part of the row outside the glyph, above
+    // or below it; else halfway from a dash's end to the next one's start.
+    let half = t.dashes.iter().map(|&(a, b)| b - a).sum::<f32>() / (2.0 * t.dashes.len() as f32);
+    let gaps: Vec<f32> = t
+        .dashes
+        .windows(2)
+        .map(|w| (w[0].1 + w[1].0) / 2.0 - (w[0].0 + w[0].1) / 2.0)
+        .collect();
+    let mean_gap = (gaps.iter().sum::<f32>() / gaps.len().max(1) as f32).clamp(0.25, 0.75);
+    let bottom_v = |row: usize, top: f32| -> f32 {
+        let Some(lead) = t.lead else {
+            return top + mean_gap;
+        };
+        let next = rv.get(row + 1).copied().unwrap_or(top + 1.0);
+        let (start, end) = (top - half, top + half);
+        let (above, below) = (top - lead, next - lead);
+        if below - end >= start - above {
+            (end + below) / 2.0
+        } else {
+            (above + start) / 2.0
+        }
+    };
     let n = t.n;
     let mut grey = Vec::with_capacity(n * n);
     for y in 0..n {
         let ya = y + QUIET;
-        let v = rv[ya / 2] + if ya % 2 == 1 { off } else { 0.0 };
+        let top = rv[ya / 2];
+        let v = if ya % 2 == 1 {
+            bottom_v(ya / 2, top)
+        } else {
+            top
+        };
         for x in 0..n {
             let (px, py) = h.map(cu[x + QUIET], v);
             grey.push(sample(frame, px, py).round() as u8);
@@ -333,6 +392,27 @@ pub(crate) fn binarise(grey: &[u8], n: usize, per_band: bool) -> Vec<bool> {
 pub(crate) fn code_corners(h: &Homography, n: usize) -> [(f32, f32); 4] {
     let (q, e) = (QUIET as f32, (QUIET + n) as f32);
     [(q, q / 2.0), (e, q / 2.0), (e, e / 2.0), (q, e / 2.0)].map(|(u, v)| h.map(u, v))
+}
+
+#[cfg(test)]
+impl Timing {
+    /// Where the half block's glyph lies within a text row, from the row's
+    /// top, in rows: (start, end); `None` when the row tops did not show.
+    pub(crate) fn glyph_in_row(&self) -> Option<(f32, f32)> {
+        let half =
+            self.dashes.iter().map(|&(a, b)| b - a).sum::<f32>() / (2.0 * self.dashes.len() as f32);
+        self.lead.map(|lead| (lead - half, lead + half))
+    }
+
+    /// The dashes' pitch through `h`, in pixels.
+    pub(crate) fn pitch_px(&self, h: &Homography) -> f32 {
+        let (first, last) = (self.dashes[0], self.dashes[self.dashes.len() - 1]);
+        let (a, b) = (
+            h.map(TIMING_U, (first.0 + first.1) / 2.0),
+            h.map(TIMING_U, (last.0 + last.1) / 2.0),
+        );
+        (a.0 - b.0).hypot(a.1 - b.1) / (self.dashes.len() - 1) as f32
+    }
 }
 
 #[cfg(test)]

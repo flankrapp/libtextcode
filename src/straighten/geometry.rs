@@ -188,6 +188,38 @@ pub(crate) fn otsu(values: impl Iterator<Item = u8>) -> u8 {
     threshold
 }
 
+/// A frame thresholded once: dark where at or below its Otsu threshold.
+pub(crate) struct Binary {
+    pub w: usize,
+    pub h: usize,
+    pub dark: Vec<bool>,
+}
+
+impl Binary {
+    pub(crate) fn of(frame: &Luma<'_>) -> Self {
+        let (w, h) = (frame.width(), frame.height());
+        let t = otsu((0..h).flat_map(|y| frame.row(y)[..w].iter().copied()));
+        let dark = (0..h)
+            .flat_map(|y| frame.row(y)[..w].iter().map(move |&v| v <= t))
+            .collect();
+        Self { w, h, dark }
+    }
+
+    /// Rows become columns: pixel `(x, y)` is this one's `(y, x)`.
+    pub(crate) fn transposed(&self) -> Self {
+        let (w, h) = (self.h, self.w);
+        let dark = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| self.dark[x * self.w + y])
+            .collect();
+        Self { w, h, dark }
+    }
+
+    pub(crate) fn at(&self, x: usize, y: usize) -> bool {
+        self.dark[y * self.w + x]
+    }
+}
+
 /// A least-squares line `y = a + b·x` through `p`.
 pub(crate) fn fit_line(p: &[(f32, f32)]) -> (f32, f32) {
     let n = p.len() as f32;

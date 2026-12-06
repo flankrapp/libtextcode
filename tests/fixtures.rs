@@ -67,7 +67,7 @@ fn manifest() -> Vec<Entry> {
             "{e:?}"
         );
         assert!(
-            ["screenshot", "photo", "synthetic"].contains(&e.kind.as_str()),
+            ["screenshot", "photo", "synthetic", "capture"].contains(&e.kind.as_str()),
             "{e:?}"
         );
         assert!(e.modules >= 21 && (e.modules - 17) % 4 == 0, "{e:?}");
@@ -210,20 +210,22 @@ const READ_WITHOUT_STRAIGHTENER: [(GapRepair, &[(&str, Pass)]); 2] = [
     ),
 ];
 
-/// The bordered screenshots and the synthetic borderless images: every
-/// test image of a terminal code.
+/// The bordered screenshots, the synthetic borderless images and the
+/// Terminal.app captures: every test image of a terminal code.
 fn terminal_images() -> Vec<Entry> {
     manifest()
         .into_iter()
-        .filter(|e| e.kind == "screenshot" || e.kind == "synthetic")
+        .filter(|e| ["screenshot", "synthetic", "capture"].contains(&e.kind.as_str()))
         .collect()
 }
 
 #[test]
 fn test_images_without_the_straightener() {
     let entries = terminal_images();
-    assert_eq!(entries.iter().filter(|e| e.border).count(), 6);
-    assert_eq!(entries.iter().filter(|e| !e.border).count(), 10);
+    // 6 bordered screenshots and 1 bordered capture; 10 synthetic and 2
+    // captured without a border.
+    assert_eq!(entries.iter().filter(|e| e.border).count(), 7);
+    assert_eq!(entries.iter().filter(|e| !e.border).count(), 12);
     for (gap_repair, expected) in READ_WITHOUT_STRAIGHTENER {
         let mut scanner = Scanner::new(ScanOptions {
             gap_repair,
@@ -367,8 +369,25 @@ fn read_by(
 fn borderless() -> Vec<Entry> {
     terminal_images()
         .into_iter()
-        .filter(|e| !e.border)
+        .filter(|e| !e.border && e.kind != "capture")
         .collect()
+}
+
+/// The Terminal.app captures, whole windows' text areas, read at their
+/// stored size: larger than the 960 × 720 analysis frame, they are not
+/// placed in it.
+#[test]
+fn terminal_captures_straightened() {
+    let entries: Vec<Entry> = manifest()
+        .into_iter()
+        .filter(|e| e.kind == "capture")
+        .collect();
+    let all: Vec<String> = entries.iter().map(|e| e.file.clone()).collect();
+    assert_eq!(all.len(), 3);
+    let read = read_by(&entries, &[Pass::Border, Pass::Timing], |f| {
+        f.scan(ScanOptions::default())
+    });
+    assert_eq!(read, all);
 }
 
 #[test]
@@ -541,6 +560,10 @@ fn every_pass_adds_reads() {
     let entries = terminal_images();
     for e in &entries {
         let stored = Frame::of(&e.file);
+        if e.kind == "capture" {
+            images.push((format!("{} stored", e.file), stored, e.payload.as_bytes()));
+            continue;
+        }
         let placed = stored.placed(960, 720);
         let (ten, minus_ten) = (placed.rotated(10.0), placed.rotated(-10.0));
         for (how, frame) in [
@@ -591,8 +614,8 @@ fn every_pass_adds_reads() {
             (Pass::Plain, 4),
             (Pass::Inverted, 2),
             (Pass::Halved, 2),
-            (Pass::Border, 22),
-            (Pass::Timing, 38),
+            (Pass::Border, 23),
+            (Pass::Timing, 40),
         ]
     );
     for (pass, reads) in table {

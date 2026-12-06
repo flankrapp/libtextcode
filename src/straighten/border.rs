@@ -7,15 +7,21 @@
 //! and its quiet zone (`side = n + 4` modules, one per cell across and two
 //! per text row down):
 //!
-//! - the rulers, cells `u = 0` and `u = side + 1`, show `▀` in every text
-//!   row of the code: a dark top band (the "dash") over a light bottom;
+//! - the rulers, cells `u = 0` and `u = side + 1`, alternate `█` and `▀`
+//!   down the code's text rows, from `█` (the plan's 2026-12-06 12:56 EST
+//!   amendment): read as modules they run dark, dark, dark, light. A `█`
+//!   row is dark edge to edge, so where each pair of rows begins shows,
+//!   and the `▀` row's dark part shows where a terminal draws the top
+//!   band within its row. The first drawing, `▀` in every row (a "dash"
+//!   per row), is still read;
 //! - the tick rows, `v = 0` and `v = code rows + 1`, alternate dark and
 //!   light cells, dark at the odd cells `1, 3, …, side` (side is odd), so
 //!   there are `(side + 1) / 2` ticks, one on every other module column.
 //!
 //! The ticks give each module column (on a tick, or between two), the
-//! dashes each text row, and each module is sampled where its column line
-//! meets its row line.
+//! rulers each text row and where its two bands lie, and each module is
+//! sampled where its column line meets its row line, at the centre of its
+//! own band.
 
 use super::geometry::{Homography, sample};
 use super::timing::{MIN_MODULE_PX, Span, dark_runs, even, profile};
@@ -28,6 +34,8 @@ const HALF: f32 = 0.2;
 /// How far, in cells, the first tick and dash may lie from where the
 /// layout puts them.
 const SLACK: f32 = 0.75;
+/// How far a pair of rows' pitch may stray from the mean, as a fraction.
+const EVEN_ROWS: f32 = 0.25;
 /// How much darker than the cells beside it a corner tick must be, as a
 /// fraction of their grey.
 const CONTRAST: f32 = 0.15;
@@ -63,10 +71,19 @@ pub(crate) struct Border {
     pub n: usize,
     /// The ticks of the top and the bottom tick rows, left to right.
     ticks: [Vec<Span>; 2],
-    /// The dashes of the left and the right rulers, top to bottom.
-    dashes: [Vec<Span>; 2],
-    /// The dashes' mean centre within their rows (0 the row's top).
-    phase: f32,
+    /// The left and the right rulers, as read.
+    rulers: [Ruler; 2],
+}
+
+/// One ruler, read: where to sample each of the code's text rows, and the
+/// points the refit fits to.
+#[derive(Clone, Debug)]
+struct Ruler {
+    /// Per text row of the code, top to bottom: the `v` of its top band's
+    /// centre and of its bottom band's.
+    bands: Vec<(f32, f32)>,
+    /// Measured `v` of marks whose ideal `v` is known: `(ideal, measured)`.
+    marks: Vec<(f32, f32)>,
 }
 
 /// The homography of version side `n` onto `quad`, the bright area's
@@ -102,16 +119,118 @@ fn ticks(frame: &Luma<'_>, h: &Homography, s: Sides, v: f32) -> Option<Vec<Span>
         .then_some(runs)
 }
 
-/// The dashes down the ruler at `u`: `None` unless there is exactly one in
-/// each of the code's text rows, evenly spaced, the first in row 1.
-fn dashes(frame: &Luma<'_>, h: &Homography, s: Sides, u: f32) -> Option<Vec<Span>> {
+/// The ruler at `u`, drawn either way: alternating `█` and `▀`, or `▀` in
+/// every row.
+fn ruler(frame: &Luma<'_>, h: &Homography, s: Sides, u: f32) -> Option<Ruler> {
     let (p, step) = profile(frame, h, true, u, (-0.5, s.rows + 0.5), HALF);
-    let runs: Vec<Span> = dark_runs(&p, -0.5, step)
-        .into_iter()
-        .filter(|&(a, b)| b - a < 0.8)
-        .collect();
+    let runs = dark_runs(&p, -0.5, step);
+    alternating(&runs, s).or_else(|| dashes(&runs, s))
+}
+
+/// `▀` in every row: one dash per text row, evenly spaced, the first in
+/// row 1. Each top band is sampled on its dash and each bottom band one
+/// dash height lower (kept within 0.3 to 0.5 of a row).
+fn dashes(runs: &[Span], s: Sides) -> Option<Ruler> {
+    let runs: Vec<Span> = runs.iter().copied().filter(|&(a, b)| b - a < 0.8).collect();
     let first = runs.first().map(|&(a, b)| (a + b) / 2.0)?;
-    (runs.len() == s.code_rows && even(&runs, 1.0) && (first - 1.5).abs() <= SLACK).then_some(runs)
+    if runs.len() != s.code_rows || !even(&runs, 1.0) || (first - 1.5).abs() > SLACK {
+        return None;
+    }
+    let centre = |&(a, b): &Span| (a + b) / 2.0;
+    let phase = runs
+        .iter()
+        .enumerate()
+        .map(|(k, r)| centre(r) - (k + 1) as f32)
+        .sum::<f32>()
+        / runs.len() as f32;
+    let off = (runs.iter().map(|&(a, b)| b - a).sum::<f32>() / runs.len() as f32).clamp(0.3, 0.5);
+    Some(Ruler {
+        bands: runs.iter().map(|r| (centre(r), centre(r) + off)).collect(),
+        marks: runs
+            .iter()
+            .enumerate()
+            .map(|(k, r)| ((k + 1) as f32 + phase, centre(r)))
+            .collect(),
+    })
+}
+
+/// Alternating `█` and `▀` from row 1. Each `█` row's start is where its
+/// pair of rows begins; the dark part of each `▀` row (joined to the `█`
+/// above it when no line spacing parts them) is where the top band lies
+/// within a row. Every row is sampled with the mean top band: the top
+/// module at its centre, the bottom module at the centre of the larger
+/// part of the row outside it.
+fn alternating(runs: &[Span], s: Sides) -> Option<Ruler> {
+    let pairs = s.code_rows.div_ceil(2);
+    // The `█` rows: dark at least most of a row, one per pair of rows.
+    let full: Vec<usize> = (0..runs.len())
+        .filter(|&i| runs[i].1 - runs[i].0 >= 0.75)
+        .collect();
+    if full.len() != pairs {
+        return None;
+    }
+    let starts: Vec<f32> = full.iter().map(|&i| runs[i].0).collect();
+    if (starts[0] - 1.0).abs() > SLACK {
+        return None;
+    }
+    let pitch = if pairs > 1 {
+        (starts[pairs - 1] - starts[0]) / (2 * (pairs - 1)) as f32
+    } else {
+        1.0
+    };
+    if !(0.75..=1.25).contains(&pitch)
+        || starts
+            .windows(2)
+            .any(|w| ((w[1] - w[0]) - 2.0 * pitch).abs() > EVEN_ROWS * pitch)
+    {
+        return None;
+    }
+    // The `▀` rows' dark parts, from their rows' tops.
+    let mut glyphs: Vec<(f32, f32)> = Vec::new();
+    for (j, &i) in full.iter().enumerate() {
+        if 2 * j + 2 > s.code_rows {
+            break;
+        }
+        let top = starts[j] + pitch;
+        let b = runs[i].1;
+        let glyph = if b > top + 0.05 {
+            // Joined to the `█` above: the top band starts at the row's top.
+            (top, b)
+        } else {
+            let next = runs.get(i + 1)?;
+            if next.0 >= top + pitch || next.1 - next.0 >= 0.75 {
+                return None;
+            }
+            (next.0.max(top), next.1)
+        };
+        glyphs.push((glyph.0 - top, glyph.1 - top));
+    }
+    if glyphs.is_empty() {
+        return None;
+    }
+    let count = glyphs.len() as f32;
+    let g0 = glyphs.iter().map(|g| g.0).sum::<f32>() / count;
+    let g1 = glyphs.iter().map(|g| g.1).sum::<f32>() / count;
+    if !(g1 > g0 && g1 - g0 < 0.8 * pitch) {
+        return None;
+    }
+    let top_centre = (g0 + g1) / 2.0;
+    let bottom_centre = if pitch - g1 >= g0 {
+        (g1 + pitch) / 2.0
+    } else {
+        g0 / 2.0
+    };
+    let row_top = |r: usize| starts[r / 2] + if r % 2 == 1 { pitch } else { 0.0 };
+    Some(Ruler {
+        bands: (0..s.code_rows)
+            .map(|r| (row_top(r) + top_centre, row_top(r) + bottom_centre))
+            .collect(),
+        marks: starts
+            .iter()
+            .enumerate()
+            .map(|(j, &v)| ((2 * j + 1) as f32, v))
+            .collect(),
+    })
 }
 
 /// Whether the first and the last tick of the top row are darker than the
@@ -139,26 +258,18 @@ pub(crate) fn measure(frame: &Luma<'_>, h: &Homography, n: usize) -> Option<Bord
     }
     let top = ticks(frame, h, s, 0.5)?;
     let bottom = ticks(frame, h, s, s.rows - 0.5)?;
-    let left = dashes(frame, h, s, 0.5)?;
-    let right = dashes(frame, h, s, s.cols - 0.5)?;
-    let phase = left
-        .iter()
-        .chain(&right)
-        .zip((0..s.code_rows).chain(0..s.code_rows))
-        .map(|(&(a, b), k)| (a + b) / 2.0 - (k + 1) as f32)
-        .sum::<f32>()
-        / (2 * s.code_rows) as f32;
+    let left = ruler(frame, h, s, 0.5)?;
+    let right = ruler(frame, h, s, s.cols - 0.5)?;
     Some(Border {
         n,
         ticks: [top, bottom],
-        dashes: [left, right],
-        phase,
+        rulers: [left, right],
     })
 }
 
 /// The homography fitted again (decision 5.4) from the bright area's
-/// corners and the measured centres of the ticks and dashes, each against
-/// where it should be.
+/// corners and the measured ticks and ruler marks, each against where it
+/// should be.
 pub(crate) fn refit(quad: &[(f32, f32); 4], h: &Homography, b: &Border) -> Option<Homography> {
     let s = sides(b.n);
     let (c, r) = (s.cols as f64, s.rows as f64);
@@ -173,9 +284,9 @@ pub(crate) fn refit(quad: &[(f32, f32); 4], h: &Homography, b: &Border) -> Optio
             add(((2 * k + 1) as f32 + 0.5, v), h.map((a + e) / 2.0, v));
         }
     }
-    for (dashes, u) in b.dashes.iter().zip([0.5, s.cols - 0.5]) {
-        for (k, &(a, e)) in dashes.iter().enumerate() {
-            add((u, (k + 1) as f32 + b.phase), h.map(u, (a + e) / 2.0));
+    for (ruler, u) in b.rulers.iter().zip([0.5, s.cols - 0.5]) {
+        for &(ideal, measured) in &ruler.marks {
+            add((u, ideal), h.map(u, measured));
         }
     }
     Homography::fit(&src, &dst)
@@ -210,8 +321,8 @@ fn column_us(ticks: &[Span], side: usize) -> Vec<f32> {
 
 /// The code's modules sampled where the border puts them, row by row,
 /// `n × n` grey levels: each column on the line between its places on the
-/// two tick rows, each text row's top band on the line between its dashes
-/// and its bottom band one dash height lower.
+/// two tick rows, each band of each text row on the line between where
+/// the two rulers place it.
 pub(crate) fn sample_modules(frame: &Luma<'_>, h: &Homography, b: &Border) -> Vec<u8> {
     let s = sides(b.n);
     let (top, bottom) = (
@@ -223,16 +334,15 @@ pub(crate) fn sample_modules(frame: &Luma<'_>, h: &Homography, b: &Border) -> Ve
         .zip(&bottom)
         .map(|(&t, &u)| (h.map(t, 0.5), h.map(u, s.rows - 0.5)))
         .collect();
-    let centre = |&(a, e): &Span| (a + e) / 2.0;
-    let dash_h =
-        b.dashes.iter().flatten().map(|&(a, e)| e - a).sum::<f32>() / (2 * s.code_rows) as f32;
-    let off = dash_h.clamp(0.3, 0.5);
     let (right_u, n) = (s.cols - 0.5, b.n);
+    let band = |ruler: &Ruler, y: usize| {
+        let (top, bottom) = ruler.bands[y / 2];
+        if y % 2 == 1 { bottom } else { top }
+    };
     let mut grey = Vec::with_capacity(n * n);
     for y in QUIET..QUIET + n {
-        let (l, r) = (centre(&b.dashes[0][y / 2]), centre(&b.dashes[1][y / 2]));
-        let d = if y % 2 == 1 { off } else { 0.0 };
-        let (r0, r1) = (h.map(0.5, l + d), h.map(right_u, r + d));
+        let (l, r) = (band(&b.rulers[0], y), band(&b.rulers[1], y));
+        let (r0, r1) = (h.map(0.5, l), h.map(right_u, r));
         for &(c0, c1) in &columns[QUIET..QUIET + n] {
             let (px, py) = intersect(c0, c1, r0, r1);
             grey.push(sample(frame, px, py).round() as u8);

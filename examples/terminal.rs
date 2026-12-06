@@ -12,7 +12,8 @@
 //! background the bottom module and `▀` in the foreground the top one, a
 //! space where they match, a 4-module quiet zone and a reset at each line
 //! end. `--border` draws the calibration border of plan 20261205_01,
-//! decision 6, around it.
+//! decision 6, around it, with the rulers of its 2026-12-06 12:56 EST
+//! amendment.
 //!
 //! `--pairing` makes a payload shaped like a pairing URL,
 //! `flankr://<host:port>/pair#flankr1` and base58 of 91 random bytes, the
@@ -93,12 +94,15 @@ fn plain(code: &QrCode) -> Vec<String> {
 }
 
 /// The code inside decision 6's calibration border: a 2-module quiet zone,
-/// a ruler of `▀` (black on white) down each side, a tick row along the
+/// a ruler down each side alternating `█` and `▀` (black on white) by text
+/// row, from `█`, so that it shows the terminal's line spacing and where
+/// it draws the top band (the 12:56 EST amendment); a tick row along the
 /// top and the bottom alternating black and white cells from black at the
-/// first column inside the rulers, and a blank line above and below.
+/// first column inside the rulers; and a blank line above and below.
 fn bordered(code: &QrCode) -> Vec<String> {
     let side = code.width() + 2 * BORDER_QUIET;
-    let ruler: Cell = (BLACK_ON_WHITE, '▀');
+    let ruler =
+        |k: usize| -> Cell { (BLACK_ON_WHITE, if k.is_multiple_of(2) { '█' } else { '▀' }) };
     let ticks = || {
         line((0..side + 2).map(|x| {
             let black = (1..=side).contains(&x) && x % 2 == 1;
@@ -113,8 +117,8 @@ fn bordered(code: &QrCode) -> Vec<String> {
         }))
     };
     let mut lines = vec![String::new(), ticks()];
-    for row in code_rows(code, BORDER_QUIET) {
-        lines.push(line(std::iter::once(ruler).chain(row).chain([ruler])));
+    for (k, row) in code_rows(code, BORDER_QUIET).into_iter().enumerate() {
+        lines.push(line(std::iter::once(ruler(k)).chain(row).chain([ruler(k)])));
     }
     lines.push(ticks());
     lines.push(String::new());
@@ -264,8 +268,12 @@ mod tests {
                     } else {
                         // Top dark, bottom dark: the half block's
                         // foreground is the other colour from the cell's.
-                        let top_dark = if c == '▀' { !bg_dark } else { bg_dark };
-                        cells.push((top_dark, bg_dark));
+                        let (top_dark, bottom_dark) = match c {
+                            '▀' => (!bg_dark, bg_dark),
+                            '█' => (!bg_dark, !bg_dark),
+                            _ => (bg_dark, bg_dark),
+                        };
+                        cells.push((top_dark, bottom_dark));
                         rest = &rest[c.len_utf8()..];
                     }
                 }
@@ -339,10 +347,12 @@ mod tests {
                 assert_eq!((top, bottom), (black, black), "tick cell {x}");
             }
         }
-        for line in &lines[2..rows + 2] {
+        // The rulers: █ then ▀, from the first row below the tick row.
+        for (k, line) in lines[2..rows + 2].iter().enumerate() {
             let c = cells(line);
             assert_eq!(c.len(), side + 2);
-            assert_eq!((c[0], c[side + 1]), ((true, false), (true, false)));
+            let want = (true, k % 2 == 0);
+            assert_eq!((c[0], c[side + 1]), (want, want), "row {k}");
         }
     }
 

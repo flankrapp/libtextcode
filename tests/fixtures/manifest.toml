@@ -9,7 +9,7 @@
 #
 # Each [[image]] has:
 #   file     the image, relative to this folder;
-#   kind     "screenshot", "photo" or "synthetic";
+#   kind     "screenshot", "photo", "synthetic" or "capture";
 #   border   whether the code has the calibration border (decision 6);
 #   modules  modules per side of the code (53 is version 9);
 #   payload  the exact text the code holds;
@@ -29,6 +29,11 @@
 # median of what it replaces (the terminal's dark background), because it
 # held terminal text in every screenshot.
 
+#
+# The captures are Terminal.app windows of examples/terminal.rs output,
+# taken by TermCapture with recorded settings, cropped to the window's
+# text area (no title bar) at their stored size: two light windows and
+# one dark, chosen from the cases a bright-area locate could not read.
 #
 # The synthetic images stand for the borderless screenshots. Each is drawn
 # by `terminal_shot` in tests/fixtures.rs (written by the ignored test
@@ -165,3 +170,27 @@ border = false
 modules = 53
 payload = "flankr://pair.example.invalid:443/pair#testDTxyF96aKxxRFoMyjPC7NCNmnLTEytG3Y5hjq19f95bQM96UnnoA9vT64nKfCdWKZBDwzVAS4ATGR8kWMbRA3N3acT5SY5sHXdGwB6m3SKqKTkyZX86GktarVCuK"
 source = "synthetic terminal shot 10 of tests/fixtures.rs, standing for the 2026-12-05 borderless screenshots"
+
+[[image]]
+file = "termcapture/menlo-11-lh11-light-plain-pairing.png"
+kind = "capture"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#flankr13jbnd9HZHdJ94w7DgrkgvN5gzkvdpFSwFEX373hzLXyoEkHQLoFKz1rERzH5VKUr77KeB2TdZ5ccoUReG2QbVvTGvbcEjfrcPNfDMzPm7diQrySSs9vd7AucG2wvQ"
+source = "TermCapture run 20261206_01_suite, Terminal.app Menlo-Regular 11.0 pt, line spacing 1.1, light window, examples/terminal.rs; cropped to the window's text area"
+
+[[image]]
+file = "termcapture/menlo-13-lh10-light-border-pairing.png"
+kind = "capture"
+border = true
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#flankr13jbnd9HZHdJ94w7DgrkgvN5gzkvdpFSwFEX373hzLXyoEkHQLoFKz1rERzH5VKUr77KeB2TdZ5ccoUReG2QbVvTGvbcEjfrcPNfDMzPm7diQrySSs9vd7AucG2wvQ"
+source = "TermCapture run 20261206_01_suite, Terminal.app Menlo-Regular 13.0 pt, line spacing 1.0, light window, examples/terminal.rs --border (rulers of ▀ in every row); cropped to the window's text area"
+
+[[image]]
+file = "termcapture/sfmono-13-lh12-dark-plain-pairing.png"
+kind = "capture"
+border = false
+modules = 53
+payload = "flankr://pair.example.invalid:443/pair#flankr13jbnd9HZHdJ94w7DgrkgvN5gzkvdpFSwFEX373hzLXyoEkHQLoFKz1rERzH5VKUr77KeB2TdZ5ccoUReG2QbVvTGvbcEjfrcPNfDMzPm7diQrySSs9vd7AucG2wvQ"
+source = "TermCapture run 20261206_01_suite, Terminal.app SFMono-Regular 13.0 pt, line spacing 1.2, dark window, examples/terminal.rs; cropped to the window's text area"
