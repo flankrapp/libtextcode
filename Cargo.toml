@@ -1,6 +1,6 @@
 [package]
 name = "libtextcode"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 description = "Reads QR codes from raw 8-bit luma, including codes drawn as text in a terminal and photographed off a screen; sans-IO"
 license = "MIT OR Apache-2.0"
