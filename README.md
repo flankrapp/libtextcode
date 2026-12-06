@@ -7,6 +7,49 @@ spacing makes the rows uneven. It is sans-IO: a caller hands it a frame of
 8-bit luma and gets back what it found; it opens no camera or file, starts
 no thread, reads no clock and logs nothing.
 
+## Usage
+
+```toml
+[dependencies]
+libtextcode = { git = "https://github.com/tmzt/libtextcode", tag = "v0.1.0" }
+# with drawing:
+# libtextcode = { git = "https://github.com/tmzt/libtextcode", tag = "v0.1.0", features = ["draw"] }
+```
+
+Reading: hand the scanner a frame of 8-bit luma, such as a camera's Y
+plane, with its row stride.
+
+```rust
+use libtextcode::{Luma, ScanOptions, Scanner};
+
+let frame = Luma::new(width, height, stride, &y_plane)?;
+let mut scanner = Scanner::new(ScanOptions::default());
+for code in scanner.scan(frame).codes {
+    println!("{:?} read by {:?}", code.bytes, code.pass);
+}
+```
+
+`ScanOptions` turns the passes on and off: gap repair, the inverted frame,
+the halved retry, and the straightener for codes drawn in a terminal.
+`Scan::target` says where a code was found but not read, for a camera to
+zoom or refocus.
+
+Drawing, with the `draw` feature: the library returns text and bytes,
+and the caller prints or saves them.
+
+```rust
+use libtextcode::draw::{Colors, Png, Qr};
+
+let qr = Qr::new("https://example.com/")?;
+let colors = Colors::detect(
+    std::env::var("TERM").ok().as_deref(),
+    std::env::var("COLORTERM").ok().as_deref(),
+    std::env::var("TERM_PROGRAM").ok().as_deref(),
+);
+print!("{}", qr.terminal_bordered(colors)); // half blocks inside the calibration border
+let png: Vec<u8> = qr.png(Png::default());
+```
+
 ## Licence
 
 MIT OR Apache-2.0, at your option (`LICENSE-MIT`, `LICENSE-APACHE`).
