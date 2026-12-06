@@ -11,6 +11,12 @@ no thread, reads no clock and logs nothing.
 
 MIT OR Apache-2.0, at your option (`LICENSE-MIT`, `LICENSE-APACHE`).
 
+Its one dependency, rqrr, is `(MIT OR Apache-2.0) AND ISC`: the ISC part
+covers rqrr's port of quirc. The crates used only by the tests, examples
+and tools are under MIT, Apache-2.0, BSD-3-Clause, Zlib, ISC, Unicode-3.0
+or the Unlicense, each with an MIT or Apache-2.0 choice or terms that sit
+with them.
+
 ## Tools
 
 `examples/terminal.rs` prints a QR code to the terminal the way
